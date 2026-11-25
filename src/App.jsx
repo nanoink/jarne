@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { accounts, services } from './data';
+import { subscriptionPlan } from './config';
 import { useStore } from './store';
 import { Brand, Confirm, Empty, Icon, Modal, SearchInput, ServiceIcon, Toast } from './components';
 import Dashboard from './pages/Dashboard';
 import { Catalog, NewRequest, RequestDetail, Requests } from './pages/Requests';
 import { Finance, Plans } from './pages/Billing';
+import Prospecting from './pages/Prospecting';
 import {
   Documents,
   Works,
@@ -26,7 +28,7 @@ const navigation = [
         to: '/servicos',
         label: 'Catálogo de serviços',
         icon: 'Grid2X2',
-        roles: ['cliente', 'admin'],
+        roles: ['cliente'],
       },
       { to: '/solicitacoes', label: 'Solicitações', icon: 'ClipboardList', badge: true },
       { to: '/obras', label: 'Minhas obras', icon: 'HardHat', roles: ['cliente'] },
@@ -37,7 +39,8 @@ const navigation = [
         roles: ['cliente'],
       },
       { to: '/empresas', label: 'Empresas', icon: 'Building2', roles: ['admin'] },
-      { to: '/especialistas', label: 'Especialistas', icon: 'Users', roles: ['cliente', 'admin'] },
+      { to: '/prospeccao', label: 'Prospecção de clientes', icon: 'Target', roles: ['admin'] },
+      { to: '/especialistas', label: 'Especialistas', icon: 'Users', roles: ['cliente'] },
     ],
   },
   {
@@ -47,9 +50,9 @@ const navigation = [
       { to: '/financeiro', label: 'Financeiro', icon: 'Wallet' },
       {
         to: '/planos',
-        label: 'Planos e assinatura',
+        label: 'Minha assinatura',
         icon: 'Sparkles',
-        roles: ['cliente', 'admin'],
+        roles: ['cliente'],
       },
       { to: '/relatorios', label: 'Relatórios', icon: 'ChartColumn', roles: ['admin'] },
       { to: '/empresa', label: 'Minha empresa', icon: 'Building2', roles: ['cliente'] },
@@ -318,7 +321,9 @@ function Shell() {
             <small>
               {user.label} <span className="workspace-dot">·</span>{' '}
               {role === 'cliente'
-                ? 'Plano ' + (data.subscription.active ? data.subscription.plan : 'avulso')
+                ? data.subscription.active
+                  ? subscriptionPlan.name
+                  : 'Assinatura inativa'
                 : 'Vereda'}
             </small>
           </div>
@@ -489,7 +494,7 @@ function Shell() {
             <Route
               path="/servicos"
               element={
-                <RoleGuard roles={['cliente', 'admin']}>
+                <RoleGuard roles={['cliente']}>
                   <Catalog />
                 </RoleGuard>
               }
@@ -509,7 +514,7 @@ function Shell() {
             <Route
               path="/planos"
               element={
-                <RoleGuard roles={['cliente', 'admin']}>
+                <RoleGuard roles={['cliente']}>
                   <Plans />
                 </RoleGuard>
               }
@@ -549,8 +554,16 @@ function Shell() {
             <Route
               path="/especialistas"
               element={
-                <RoleGuard roles={['cliente', 'admin']}>
+                <RoleGuard roles={['cliente']}>
                   <Specialists />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/prospeccao"
+              element={
+                <RoleGuard roles={['admin']}>
+                  <Prospecting />
                 </RoleGuard>
               }
             />
@@ -604,19 +617,23 @@ function Shell() {
               placeholder="Buscar serviços ou solicitações..."
             />
             <div className="search-results">
-              <h4>Serviços</h4>
-              {services
-                .filter((s) => s.name.toLowerCase().includes(query.toLowerCase()))
-                .map((s) => (
-                  <Link
-                    key={s.id}
-                    to={role === 'prestador' ? '/solicitacoes' : `/servicos?categoria=${s.id}`}
-                  >
-                    <ServiceIcon service={s} small />
-                    <span>{s.name}</span>
-                    <Icon name="ArrowUpRight" size={17} />
-                  </Link>
-                ))}
+              {role === 'cliente' && (
+                <>
+                  <h4>Serviços</h4>
+                  {services
+                    .filter((s) => s.name.toLowerCase().includes(query.toLowerCase()))
+                    .map((s) => (
+                      <Link
+                        key={s.id}
+                        to={role === 'prestador' ? '/solicitacoes' : `/servicos?categoria=${s.id}`}
+                      >
+                        <ServiceIcon service={s} small />
+                        <span>{s.name}</span>
+                        <Icon name="ArrowUpRight" size={17} />
+                      </Link>
+                    ))}
+                </>
+              )}
               <h4>Solicitações</h4>
               {visibleRequests
                 .filter((r) => `${r.title} ${r.id}`.toLowerCase().includes(query.toLowerCase()))

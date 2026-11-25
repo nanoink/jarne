@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { accounts, createSeed, dateOffset } from './data';
+import { migrateDemoData } from './migrations';
 
 const Context = createContext(null);
 const DATA_KEY = 'vereda.demo.data.v1';
@@ -8,14 +9,14 @@ function loadData() {
   try {
     const cached = JSON.parse(sessionStorage.getItem(DATA_KEY));
     if (
-      cached?.version === 1 &&
+      [1, 2].includes(cached?.version) &&
       ['requests', 'invoices', 'documents', 'works', 'leads', 'tickets', 'notifications'].every(
         (key) => Array.isArray(cached[key]),
       ) &&
       cached.company &&
       cached.subscription
     )
-      return cached;
+      return migrateDemoData(cached);
   } catch {
     /* Uma sessão indisponível começa com os dados de demonstração. */
   }

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { services, specialists, plans, dateOffset } from '../data';
+import { services, specialists, dateOffset } from '../data';
+import { isIncludedService } from '../config';
 import { useStore } from '../store';
 import {
-  calculatePrice,
+  approveServiceProposal,
   canTransition,
   formatDate,
   fullDate,
@@ -33,7 +34,7 @@ import { Checkout } from './Billing';
 
 export function Catalog() {
   const [params, setParams] = useSearchParams();
-  const { role, data } = useStore();
+  const { role } = useStore();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('Todos os serviços');
   const selected = services.find((s) => s.id === params.get('categoria'));
@@ -66,10 +67,10 @@ export function Catalog() {
         </span>
         <div>
           <strong>Você cuida do meio ambiente. A gente cuida dos próximos passos.</strong>
-          <p>Contrate um serviço avulso ou aproveite as condições do seu plano.</p>
+          <p>Negocie com especialistas e use a gestão comercial e de obras sem custo adicional.</p>
         </div>
         <Link className="text-link" to="/planos">
-          Conhecer os planos
+          Minha assinatura
           <Icon name="ArrowUpRight" size={17} />
         </Link>
       </div>
@@ -105,8 +106,14 @@ export function Catalog() {
             </ul>
             <div className="service-card-bottom">
               <div>
-                <small>{s.price ? 'A partir de' : 'Feito para sua empresa'}</small>
-                <strong>{s.price ? money(s.price) : 'Sob consulta'}</strong>
+                <small>
+                  {isIncludedService(s.id)
+                    ? 'Sem custo adicional'
+                    : 'Negociação com o especialista'}
+                </small>
+                <strong>
+                  {isIncludedService(s.id) ? 'Gratuito para clientes' : 'Sob proposta'}
+                </strong>
               </div>
               <button className="btn btn-secondary" onClick={() => setParams({ categoria: s.id })}>
                 Conhecer
@@ -161,12 +168,16 @@ export function Catalog() {
               </div>
             </div>
             <aside className="service-detail-aside">
-              <span className="eyebrow">CONTRATAÇÃO AVULSA</span>
-              <h2>{selected.price ? money(selected.price) : 'Sob consulta'}</h2>
+              <span className="eyebrow">
+                {isIncludedService(selected.id)
+                  ? 'INCLUÍDO PARA CLIENTES'
+                  : 'ATENDIMENTO ESPECIALIZADO'}
+              </span>
+              <h2>{isIncludedService(selected.id) ? 'Gratuito para clientes' : 'Sob proposta'}</h2>
               <p>
-                {selected.price
-                  ? 'Valor inicial ilustrativo. O preço final é definido na proposta.'
-                  : 'Receba uma proposta de acordo com sua necessidade.'}
+                {isIncludedService(selected.id)
+                  ? 'Gestão comercial e gestão de obras não geram cobrança adicional para clientes.'
+                  : 'O profissional informa o valor após receber sua solicitação. O escopo e o preço são negociados diretamente na conversa.'}
               </p>
               <div className="detail-fact">
                 <Icon name="Clock3" />
@@ -183,13 +194,6 @@ export function Catalog() {
                   <small>Especialista Vereda · ★ 4,9</small>
                 </div>
               </div>
-              {data.subscription.active && selected.price && (
-                <div className="discount-note">
-                  <Icon name="BadgePercent" size={20} />
-                  Seu plano tem {plans.find((p) => p.id === data.subscription.plan).discount * 100}%
-                  de desconto em serviços elegíveis.
-                </div>
-              )}
               <Link
                 className="btn btn-primary btn-full"
                 to={
@@ -201,7 +205,9 @@ export function Catalog() {
               </Link>
               <small className="secure-note">
                 <Icon name="CircleCheck" size={13} />
-                Você aprova a proposta antes de contratar.
+                {isIncludedService(selected.id)
+                  ? 'Aprove o escopo e acompanhe o atendimento, sem checkout.'
+                  : 'Você aprova a proposta antes de contratar.'}
               </small>
             </aside>
           </div>
@@ -423,8 +429,9 @@ export function NewRequest() {
           <div className="info-note">
             <Icon name="Info" size={18} />
             <p>
-              Esta solicitação não gera cobrança. Você receberá uma proposta com valor e prazo para
-              aprovar.
+              {isIncludedService(service)
+                ? 'Este atendimento é gratuito para clientes. Você aprova o escopo e o prazo sem pagamento adicional.'
+                : 'Esta solicitação não gera cobrança. Negocie com o profissional e receba a proposta com valor e prazo para aprovar.'}
             </p>
           </div>
           <div className="form-footer">
@@ -656,41 +663,12 @@ export function RequestDetail() {
   }
   function acceptProposal() {
     if (request.status !== 'Proposta recebida') return;
-    const invoiceId = nextId(data.invoices, 'FAT', 2008);
-    update((current) => ({
-      ...current,
-      requests: current.requests.map((r) =>
-        r.id === id
-          ? {
-              ...r,
-              status: 'Aguardando pagamento',
-              history: [
-                ...r.history,
-                {
-                  id: crypto.randomUUID(),
-                  text: 'Proposta aprovada e aceite demonstrativo registrado',
-                  date: dateOffset(),
-                },
-              ],
-            }
-          : r,
-      ),
-      invoices: [
-        {
-          id: invoiceId,
-          company: request.company,
-          request: id,
-          title: request.title,
-          value: request.proposal.value,
-          status: 'Pendente',
-          due: dateOffset(3),
-          created: dateOffset(),
-          kind: 'service',
-        },
-        ...current.invoices,
-      ],
-    }));
-    notify('Proposta aprovada! Simule o pagamento para iniciar o serviço.');
+    update((current) => approveServiceProposal(current, id, dateOffset()));
+    notify(
+      isIncludedService(request.service)
+        ? 'Atendimento aprovado, sem custo adicional. O especialista já pode iniciar.'
+        : 'Proposta aprovada! Simule o pagamento para iniciar o serviço.',
+    );
     setModal(null);
   }
   const sendMessage = (e) => {
@@ -794,7 +772,13 @@ export function RequestDetail() {
               </div>
               <div>
                 <small>Valor contratado / proposto</small>
-                <strong>{request.value ? money(request.value) : 'A definir na proposta'}</strong>
+                <strong>
+                  {isIncludedService(request.service)
+                    ? 'Gratuito para clientes'
+                    : request.value
+                      ? money(request.value)
+                      : 'A definir na proposta'}
+                </strong>
               </div>
             </div>
           </section>
@@ -805,19 +789,17 @@ export function RequestDetail() {
               <div className="proposal-summary">
                 <div>
                   <small>Investimento total</small>
-                  <strong>{money(request.proposal.value)}</strong>
+                  <strong>
+                    {isIncludedService(request.service)
+                      ? 'Sem custo adicional'
+                      : money(request.proposal.value)}
+                  </strong>
                 </div>
                 <div>
                   <small>Entrega prevista</small>
                   <strong>{fullDate(request.proposal.due)}</strong>
                 </div>
               </div>
-              {request.proposal.originalValue > request.proposal.value && (
-                <p className="discount-text">
-                  Desconto do plano aplicado:{' '}
-                  {money(request.proposal.originalValue - request.proposal.value)}.
-                </p>
-              )}
               <button
                 className="text-link"
                 onClick={() =>
@@ -1041,7 +1023,11 @@ export function RequestDetail() {
               <div className="proposal-summary">
                 <div>
                   <small>Valor total</small>
-                  <strong>{money(request.proposal.value)}</strong>
+                  <strong>
+                    {isIncludedService(request.service)
+                      ? 'Sem custo adicional'
+                      : money(request.proposal.value)}
+                  </strong>
                 </div>
                 <div>
                   <small>Entrega</small>
@@ -1084,12 +1070,7 @@ export function RequestDetail() {
             onSubmit={(e) => {
               e.preventDefault();
               const values = new FormData(e.currentTarget);
-              const originalValue = Number(values.get('value'));
-              const discount =
-                data.subscription.active && request.company === 'c1' && service.price
-                  ? plans.find((p) => p.id === data.subscription.plan).discount
-                  : 0;
-              const value = calculatePrice(originalValue, discount);
+              const value = isIncludedService(request.service) ? 0 : Number(values.get('value'));
               transition(
                 'Proposta recebida',
                 {
@@ -1097,7 +1078,6 @@ export function RequestDetail() {
                   due: values.get('due'),
                   proposal: {
                     value,
-                    originalValue,
                     due: values.get('due'),
                     description: values.get('description').trim(),
                   },
@@ -1124,10 +1104,11 @@ export function RequestDetail() {
                   <input
                     type="number"
                     name="value"
-                    min="1"
+                    min={isIncludedService(request.service) ? '0' : '0.01'}
                     max="10000000"
                     step="0.01"
-                    defaultValue={service.price || 500}
+                    defaultValue={isIncludedService(request.service) ? 0 : ''}
+                    readOnly={isIncludedService(request.service)}
                     required
                   />
                 </label>
@@ -1143,8 +1124,9 @@ export function RequestDetail() {
                 </label>
               </div>
               <p className="muted">
-                O desconto do plano será aplicado automaticamente aos serviços elegíveis. Preços
-                demonstrativos.
+                {isIncludedService(request.service)
+                  ? 'Este atendimento é gratuito para clientes. Defina o escopo e o prazo; não será gerada fatura.'
+                  : 'Informe o valor negociado com a empresa. Do pagamento do serviço, 90% são destinados ao especialista e 10% à plataforma. Simulação sem transferência real.'}
               </p>
             </div>
             <div className="modal-footer">

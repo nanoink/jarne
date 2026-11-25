@@ -1,17 +1,8 @@
 import { Link } from 'react-router-dom';
 import { useStore } from '../store';
-import { services, specialists, plans } from '../data';
-import { formatDate, isClosed, money, shortMoney } from '../domain';
-import {
-  Icon,
-  Metric,
-  PageTitle,
-  Progress,
-  RequestTable,
-  SectionTitle,
-  ServiceIcon,
-  Status,
-} from '../components';
+import { services, specialists } from '../data';
+import { formatDate, isClosed, shortMoney, splitServicePayment } from '../domain';
+import { Icon, Metric, PageTitle, RequestTable, SectionTitle, ServiceIcon } from '../components';
 import { Landscape } from '../App';
 
 export default function Dashboard() {
@@ -21,7 +12,6 @@ export default function Dashboard() {
   const pending = visibleRequests.filter((r) =>
     ['Proposta recebida', 'Aguardando aprovação', 'Aguardando pagamento'].includes(r.status),
   );
-  const plan = plans.find((p) => p.id === data.subscription.plan);
   const paid = data.invoices.filter((i) => i.status === 'Pago');
   const providerPaid = paid.filter((i) => visibleRequests.some((r) => r.id === i.request));
   const upcoming = [...active].sort((a, b) => a.due.localeCompare(b.due)).slice(0, 2);
@@ -180,9 +170,11 @@ export default function Dashboard() {
             />
             <Metric
               title="Remuneração prevista"
-              value={shortMoney(providerPaid.reduce((a, i) => a + i.value * 0.8, 0))}
+              value={shortMoney(
+                providerPaid.reduce((a, i) => a + splitServicePayment(i.value).specialist, 0),
+              )}
               icon="Wallet"
-              detail="participação ilustrativa de 80%"
+              detail="90% para você · 10% para a plataforma"
               color="blue"
             />
             <Metric
@@ -212,71 +204,33 @@ export default function Dashboard() {
               {role === 'cliente' ? 'Criar uma nova solicitação' : 'Ver todas as solicitações'}
             </Link>
           </section>
-          <section className="services-section">
-            <SectionTitle
-              title={role === 'cliente' ? 'Apoio para cada desafio' : 'Nossa rede de soluções'}
-              subtitle="Expertise de verdade para o seu setor."
-              to={role === 'prestador' ? '/suporte' : '/servicos'}
-              label={role === 'prestador' ? 'Falar com a equipe' : 'Conhecer todos'}
-            />
-            <div className="quick-services">
-              {services.slice(0, 4).map((s) => (
-                <Link
-                  key={s.id}
-                  to={role === 'prestador' ? '/solicitacoes' : `/servicos?categoria=${s.id}`}
-                >
-                  <ServiceIcon service={s} />
-                  <h3>{s.name}</h3>
-                  <p>{s.tagline}</p>
-                  <Icon className="quick-arrow" name="ArrowUpRight" size={17} />
-                </Link>
-              ))}
-            </div>
-          </section>
+          {role === 'cliente' && (
+            <section className="services-section">
+              <SectionTitle
+                title="Apoio para cada desafio"
+                subtitle="Expertise de verdade para o seu setor."
+                to={role === 'prestador' ? '/suporte' : '/servicos'}
+                label={role === 'prestador' ? 'Falar com a equipe' : 'Conhecer todos'}
+              />
+              <div className="quick-services">
+                {services.slice(0, 4).map((s) => (
+                  <Link
+                    key={s.id}
+                    to={role === 'prestador' ? '/solicitacoes' : `/servicos?categoria=${s.id}`}
+                  >
+                    <ServiceIcon service={s} />
+                    <h3>{s.name}</h3>
+                    <p>{s.tagline}</p>
+                    <Icon className="quick-arrow" name="ArrowUpRight" size={17} />
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
         <aside className="dashboard-side">
           {role === 'cliente' ? (
             <>
-              <section className="plan-summary">
-                <div className="plan-summary-top">
-                  <span>
-                    <Icon name="Sparkles" size={17} />
-                    SEU PLANO
-                  </span>
-                  <Status>{data.subscription.active ? 'Ativo' : 'Cancelado'}</Status>
-                </div>
-                <h3>{data.subscription.active ? plan.name : 'Acesso avulso'}</h3>
-                <p>O apoio que acompanha o seu ritmo.</p>
-                <div className="plan-price">
-                  {data.subscription.active ? money(plan.price) : money(0)}
-                  <small>/mês</small>
-                </div>
-                <div className="plan-usage">
-                  <span>
-                    Consultas de orientação
-                    <strong>
-                      {data.subscription.active ? data.subscription.used : 0} de{' '}
-                      {data.subscription.active ? plan.quota : 0}
-                    </strong>
-                  </span>
-                  <Progress
-                    value={
-                      data.subscription.active && plan.quota
-                        ? (data.subscription.used / plan.quota) * 100
-                        : 0
-                    }
-                  />
-                  <small>
-                    {data.subscription.active && plan.quota
-                      ? 'Franquia ilustrativa do mês atual'
-                      : 'Consultas contratadas separadamente'}
-                  </small>
-                </div>
-                <Link to="/planos" className="btn btn-outline-light btn-full">
-                  Gerenciar meu plano
-                  <Icon name="ArrowRight" size={16} />
-                </Link>
-              </section>
               <section className="panel attention-panel">
                 <SectionTitle title="No seu radar" />
                 {upcoming.map((request) => (

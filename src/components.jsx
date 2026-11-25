@@ -166,7 +166,7 @@ const Icons = {
 };
 import { useStore } from './store';
 import { services } from './data';
-import { formatDate, money } from './domain';
+import { formatDate, money, splitServicePayment } from './domain';
 
 export function Icon({ name, size = 20, ...props }) {
   const Component = Icons[name] || Icons.Circle;
@@ -541,7 +541,7 @@ export function exportCSV(name, rows) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function InvoiceDownload({ invoice }) {
+export function InvoiceDownload({ invoice, showSplit = false }) {
   return (
     <button
       className="icon-btn"
@@ -549,7 +549,7 @@ export function InvoiceDownload({ invoice }) {
       onClick={() =>
         downloadPDF(
           invoice.id,
-          `FATURA DEMONSTRATIVA\n${invoice.id}\n${invoice.title}\nValor: ${money(invoice.value)}\nVencimento: ${formatDate(invoice.due)}\nStatus: ${invoice.status}\nMeio de pagamento: ${invoice.method || 'Não definido'}\n\nNenhuma cobrança real foi realizada.`,
+          `FATURA DEMONSTRATIVA\n${invoice.id}\n${invoice.title}\nValor: ${money(invoice.value)}\nVencimento: ${formatDate(invoice.due)}\nStatus: ${invoice.status}\nMeio de pagamento: ${invoice.method || 'Não definido'}${showSplit ? `\nEspecialista (90%): ${money(splitServicePayment(invoice.value).specialist)}\nPlataforma (10%): ${money(splitServicePayment(invoice.value).platform)}` : ''}\n\nNenhuma cobrança real foi realizada.`,
         )
       }
     >

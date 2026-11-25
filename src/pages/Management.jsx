@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { subscriptionPlan } from '../config';
 import { useStore } from '../store';
 import { dateOffset, plans, services, specialists } from '../data';
 import { formatDate, fullDate, money, nextId, shortMoney } from '../domain';
@@ -962,18 +963,7 @@ function CompanyFields({ company = {}, admin = false }) {
           </select>
         </label>
       </div>
-      {admin && (
-        <label>
-          Plano demonstrativo
-          <select name="plan" defaultValue={company.plan || 'essencial'}>
-            {plans.map((p) => (
-              <option value={p.id} key={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      {admin && <input type="hidden" name="plan" value={subscriptionPlan.id} />}
     </>
   );
 }
@@ -1038,7 +1028,7 @@ export function Company() {
             <p>Cadastro demonstrativo, sem consulta ou validação de CNPJ em serviços externos.</p>
           </div>
           <Link to="/planos" className="text-link">
-            Conhecer meu plano
+            Gerenciar minha assinatura
             <Icon name="ArrowUpRight" size={16} />
           </Link>
         </aside>
@@ -1049,8 +1039,28 @@ export function Company() {
 
 export function Companies() {
   const { data, update, notify } = useStore();
+  const [params, setParams] = useSearchParams();
+  const prospect = data.prospects.find(
+    (item) => item.id === params.get('prospecto') && !item.companyId,
+  );
   const [query, setQuery] = useState('');
-  const [edit, setEdit] = useState(null);
+  const [edit, setEdit] = useState(() =>
+    prospect
+      ? {
+          prospectId: prospect.id,
+          name: prospect.company,
+          shortName: prospect.company.slice(0, 40),
+          contact: prospect.contact,
+          email: prospect.email,
+          phone: prospect.phone,
+          plan: subscriptionPlan.id,
+        }
+      : null,
+  );
+  const closeEditor = () => {
+    setEdit(null);
+    setParams({});
+  };
   const companies = [
     { ...data.company, plan: data.subscription.plan, active: data.subscription.active },
     ...(data.otherCompanies || []),
@@ -1080,7 +1090,7 @@ export function Companies() {
               <tr>
                 <th>Empresa</th>
                 <th>Responsável</th>
-                <th>Plano</th>
+                <th>Mensalidade</th>
                 <th>Status</th>
                 <th>Ações</th>
               </tr>
@@ -1109,7 +1119,7 @@ export function Companies() {
                       </span>
                     </div>
                   </td>
-                  <td>{plans.find((p) => p.id === c.plan)?.name}</td>
+                  <td>{money(subscriptionPlan.price)}</td>
                   <td>
                     <Status>{c.active ? 'Ativo' : 'Cancelado'}</Status>
                   </td>
@@ -1127,11 +1137,7 @@ export function Companies() {
         </div>
       </section>
       {edit && (
-        <Modal
-          wide
-          title={edit.id ? 'Editar empresa' : 'Cadastrar empresa'}
-          onClose={() => setEdit(null)}
-        >
+        <Modal wide title={edit.id ? 'Editar empresa' : 'Cadastrar empresa'} onClose={closeEditor}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1146,6 +1152,15 @@ export function Companies() {
                 id: edit.id || crypto.randomUUID(),
                 active: values.active === 'true',
               };
+              if (
+                !edit.id &&
+                [data.company, ...data.otherCompanies].some(
+                  (item) => item.cnpj.replace(/\D/g, '') === values.cnpj.replace(/\D/g, ''),
+                )
+              ) {
+                notify('Já existe uma empresa cadastrada com este CNPJ.', 'error');
+                return;
+              }
               update((current) =>
                 edit.id === 'c1'
                   ? {
@@ -1155,10 +1170,6 @@ export function Companies() {
                         ...current.subscription,
                         plan: values.plan,
                         active: values.active === 'true',
-                        used: Math.min(
-                          current.subscription.used,
-                          plans.find((p) => p.id === values.plan).quota,
-                        ),
                       },
                       invoices: current.invoices.map((invoice) =>
                         invoice.kind === 'subscription' &&
@@ -1173,9 +1184,14 @@ export function Companies() {
                       otherCompanies: edit.id
                         ? current.otherCompanies.map((c) => (c.id === edit.id ? company : c))
                         : [...current.otherCompanies, company],
+                      prospects: current.prospects.map((item) =>
+                        item.id === edit.prospectId
+                          ? { ...item, stage: 'Cliente conquistado', companyId: company.id }
+                          : item,
+                      ),
                     },
               );
-              setEdit(null);
+              closeEditor();
               notify('Cadastro de empresa atualizado.');
             }}
           >
@@ -1189,12 +1205,12 @@ export function Companies() {
                 </select>
               </label>
               <p className="muted">
-                Cadastro e plano administrativos são ilustrativos, sem gerar cobrança nem criar
+                Cadastro e assinatura administrativos são ilustrativos, sem gerar cobrança nem criar
                 credenciais de acesso.
               </p>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={() => setEdit(null)}>
+              <button type="button" className="btn btn-secondary" onClick={closeEditor}>
                 Cancelar
               </button>
               <button className="btn btn-primary">Salvar empresa</button>

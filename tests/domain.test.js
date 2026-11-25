@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  calculatePrice,
+  approveServiceProposal,
+  splitServicePayment,
   canTransition,
   nextId,
   nextMonth,
@@ -9,19 +10,25 @@ import {
   stageProgress,
 } from '../src/domain.js';
 import { createSeed, plans, services } from '../src/data.js';
+import { subscriptionPlan, isIncludedService } from '../src/config.js';
+import { migrateDemoData } from '../src/migrations.js';
 
-test('O catálogo contém as sete áreas e os preços dos planos do escopo', () => {
+test('O catálogo não antecipa honorários e a assinatura é única de R$ 999,90', () => {
   assert.equal(services.length, 7);
   assert.deepEqual(
     plans.map((plan) => plan.price),
-    [297, 797, 1997],
+    [999.9],
   );
-  assert.equal(services.filter((service) => service.price === null).length, 2);
+  assert.equal(services.filter((service) => service.billing === 'quoted').length, 5);
+  assert.equal(services.filter((service) => service.billing === 'included').length, 2);
+  assert.ok(services.every((service) => !Object.hasOwn(service, 'price')));
+  assert.ok(isIncludedService('comercial') && isIncludedService('obras'));
 });
-test('Os descontos dos planos arredondam valores monetários', () => {
-  assert.equal(calculatePrice(850, 0.1), 765);
-  assert.equal(calculatePrice(199.99, 0.15), 169.99);
-  assert.equal(calculatePrice(650), 650);
+test('A divisão 90/10 fecha o valor total com arredondamento em centavos', () => {
+  assert.deepEqual(splitServicePayment(1000), { specialist: 900, platform: 100 });
+  assert.deepEqual(splitServicePayment(199.99), { specialist: 179.99, platform: 20 });
+  assert.deepEqual(splitServicePayment(0.05), { specialist: 0.04, platform: 0.01 });
+  assert.deepEqual(splitServicePayment(0), { specialist: 0, platform: 0 });
 });
 test('Não permite saltar diretamente de solicitação para execução', () => {
   assert.equal(canTransition('Em análise', 'Em andamento'), false);
@@ -65,4 +72,68 @@ test('A mensalidade respeita meses curtos e conserva o ciclo no pagamento anteci
   state.invoices[0].due = '2026-01-31';
   const next = settleInvoice(state, 'FAT-2008', 'Boleto', '2026-01-20');
   assert.equal(next.subscription.nextBilling, '2026-02-28');
+});
+
+test('A aprovação dos serviços negociados mantém o preço integral e é idempotente', () => {
+  const seed = createSeed();
+  const request = seed.requests.find((item) => item.id === 'VR-1047');
+  const state = approveServiceProposal(seed, request.id, '2026-11-25');
+  assert.equal(state.invoices.length, seed.invoices.length + 1);
+  assert.equal(state.invoices[0].value, 650);
+  assert.equal(
+    state.requests.find((item) => item.id === request.id).status,
+    'Aguardando pagamento',
+  );
+  assert.equal(approveServiceProposal(state, request.id, '2026-11-25'), state);
+});
+
+test('Gestão comercial e obras não geram fatura nem etapa de pagamento', () => {
+  for (const service of ['comercial', 'obras']) {
+    const seed = createSeed();
+    const request = {
+      ...seed.requests[1],
+      service,
+      proposal: { value: 0, description: 'Atendimento gratuito', due: '2026-11-30' },
+    };
+    seed.requests = [request];
+    const state = approveServiceProposal(seed, request.id, '2026-11-25');
+    assert.equal(state.requests[0].status, 'Contratado');
+    assert.equal(state.requests[0].value, 0);
+    assert.equal(state.invoices, seed.invoices);
+  }
+});
+
+test('A migração preserva os registros existentes e atualiza somente as regras comerciais', () => {
+  const seed = createSeed();
+  seed.version = 1;
+  seed.subscription.plan = 'profissional';
+  seed.otherCompanies[0].plan = 'essencial';
+  seed.invoices[0].value = 797;
+  seed.leads[0].name = 'Oportunidade preservada';
+  seed.requests.push({
+    ...seed.requests[1],
+    id: 'VR-1090',
+    service: 'obras',
+    status: 'Aguardando pagamento',
+    value: 1200,
+  });
+  seed.invoices.push({
+    id: 'FAT-2090',
+    request: 'VR-1090',
+    kind: 'service',
+    value: 1200,
+    status: 'Pendente',
+  });
+  delete seed.prospects;
+  const migrated = migrateDemoData(seed);
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.subscription.plan, subscriptionPlan.id);
+  assert.equal(migrated.otherCompanies[0].plan, subscriptionPlan.id);
+  assert.equal(migrated.invoices[0].value, 999.9);
+  assert.equal(migrated.leads[0].name, 'Oportunidade preservada');
+  assert.deepEqual(migrated.documents, seed.documents);
+  assert.equal(migrated.requests.find((item) => item.id === 'VR-1090').status, 'Contratado');
+  assert.equal(migrated.invoices.find((item) => item.id === 'FAT-2090').status, 'Cancelado');
+  assert.equal(migrateDemoData(migrated), migrated);
+  assert.equal(seed.invoices[0].value, 797);
 });

@@ -5602,3 +5602,443 @@ th {
     scroll-behavior: auto !important;
   }
 }
+
+/* Assinatura única e aquisição de clientes. */
+.subscription-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 24px;
+  margin-bottom: 28px;
+  align-items: start;
+}
+.single-plan-card {
+  padding: 32px;
+}
+.single-plan-card > .subscription-icon {
+  margin-bottom: 24px;
+}
+.single-plan-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.single-plan-heading h2 {
+  font-size: 27px;
+  color: #244f3c;
+}
+.single-plan-heading .status {
+  font-size: 14px;
+}
+.single-plan-card > p,
+.subscription-explanation-body p {
+  font-size: 16px;
+  color: #596d53;
+  line-height: 1.8;
+}
+.single-plan-price {
+  font-family: 'Manrope Variable', sans-serif;
+  font-size: 42px;
+  font-weight: 650;
+  letter-spacing: -1.5px;
+  color: #244f3c;
+  margin: 30px 0;
+}
+.single-plan-price > span {
+  font-family: 'DM Sans Variable', sans-serif;
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+  margin-left: 8px;
+  color: #677a60;
+}
+.single-plan-card .check-list {
+  gap: 18px;
+  margin: 28px 0;
+}
+.single-plan-card .check-list li {
+  font-size: 14px;
+  line-height: 1.7;
+  color: #4c6844;
+  align-items: flex-start;
+}
+.single-plan-card .check-list svg {
+  margin-top: 3px;
+}
+.single-plan-card .btn {
+  font-size: 14px;
+  min-height: 46px;
+}
+.subscription-renewal {
+  border-top: 1px solid #e3e9db;
+  margin-top: 24px;
+  padding-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: #62765b;
+}
+.subscription-renewal strong {
+  font-size: 14px;
+  color: #335a3c;
+}
+.subscription-explanation {
+  display: grid;
+  gap: 22px;
+}
+.subscription-explanation .section-title {
+  padding: 25px 26px 0;
+}
+.subscription-explanation .section-title h2 {
+  font-size: 20px;
+  color: #335a3c;
+}
+.subscription-explanation-body {
+  padding: 24px 26px 28px;
+}
+.subscription-explanation-body > p + p {
+  margin-top: 16px;
+}
+.subscription-explanation-body > .text-link {
+  font-size: 14px;
+  margin-top: 22px;
+}
+.subscription-benefit {
+  display: grid;
+  gap: 25px;
+}
+.subscription-benefit > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.subscription-benefit h3 {
+  font-size: 16px;
+  color: #335a3c;
+  margin: 2px 0 8px;
+}
+.subscription-benefit p {
+  font-size: 14px;
+  line-height: 1.8;
+}
+.subscription-cancel {
+  margin-top: 25px;
+  font-size: 14px;
+}
+.subscription-page .plan-faq summary,
+.subscription-page .plan-faq details p {
+  font-size: 14px;
+  color: #587249;
+}
+.subscription-page .plan-faq h2 {
+  font-size: 21px;
+}
+.subscription-page .page-title p,
+.prospecting-page .page-title p {
+  font-size: 16px;
+  line-height: 1.8;
+  color: #65785e;
+}
+.checkout-split {
+  padding: 18px 20px;
+  border: 1px solid #dfe8d7;
+  background: #f5f8f0;
+  border-radius: 9px;
+  margin-bottom: 22px;
+}
+.checkout-split > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #58714b;
+  margin-bottom: 10px;
+}
+.checkout-split strong {
+  color: #365b3e;
+  white-space: nowrap;
+}
+.checkout-split > p {
+  font-size: 12px;
+  color: #6c7f61;
+  margin-top: 10px;
+  line-height: 1.8;
+}
+.prospecting-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 20px 23px;
+  border: 1px solid #dce7d1;
+  border-radius: 10px;
+  background: #edf3e5;
+  color: #628149;
+  margin-bottom: 23px;
+}
+.prospecting-note p {
+  font-size: 14px;
+  color: #58734a;
+  line-height: 1.8;
+}
+.prospecting-note svg {
+  margin-top: 3px;
+}
+.prospecting-page .metric-top {
+  font-size: 14px;
+  color: #61745a;
+}
+.prospecting-page .metric-detail {
+  font-size: 12px;
+  color: #7a8c6d;
+  line-height: 1.7;
+}
+.prospecting-page .page-actions .btn {
+  font-size: 14px;
+  min-height: 44px;
+}
+.prospecting-page .filter-toolbar .search-input {
+  flex: 1;
+  max-width: 500px;
+}
+.prospecting-page .filter-toolbar input,
+.prospecting-page .filter-toolbar select {
+  font-size: 14px;
+  min-height: 44px;
+}
+.prospecting-kanban {
+  gap: 16px;
+}
+.prospecting-kanban .kanban-column {
+  padding: 15px;
+  min-width: 0;
+}
+.prospecting-kanban .kanban-heading h3 {
+  font-size: 14px;
+  color: #526b46;
+  line-height: 1.7;
+}
+.prospecting-kanban .kanban-heading h3 > span {
+  font-size: 12px;
+}
+.prospecting-kanban .kanban-heading > small {
+  font-size: 12px;
+  color: #798d69;
+  margin-left: 0;
+  line-height: 1.6;
+}
+.prospect-card {
+  padding: 18px 15px;
+  min-width: 0;
+}
+.prospect-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.prospect-card-header .category-pill {
+  font-size: 12px;
+  color: #6a8454;
+  white-space: normal;
+  line-height: 1.6;
+}
+.prospect-card h3 {
+  font-size: 16px;
+  color: #2f543b;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  margin: 15px 0;
+}
+.prospect-contact {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  font-size: 14px;
+  line-height: 1.8;
+  color: #607853;
+  margin-bottom: 7px;
+  overflow-wrap: anywhere;
+}
+.prospect-contact svg {
+  margin-top: 4px;
+}
+.prospect-contact > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.prospect-notes {
+  font-size: 14px;
+  color: #718564;
+  line-height: 1.8;
+  margin: 16px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prospect-followup {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  color: #718564;
+  border-top: 1px solid #e9eee1;
+  margin-top: 19px;
+  padding-top: 17px;
+}
+.prospect-followup.overdue {
+  color: #a76937;
+}
+.prospect-stage-label {
+  font-size: 14px;
+  color: #657e55;
+  margin: 18px 0;
+}
+.prospect-card select {
+  font-size: 14px;
+  min-height: 42px;
+  color: #4f6d42;
+  border-color: #dce7d0;
+  padding: 10px 12px;
+  background: #f9fbf6;
+}
+.prospect-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+.prospect-actions .btn {
+  font-size: 12px;
+  white-space: normal;
+  padding: 9px;
+  line-height: 1.7;
+  min-height: 39px;
+}
+.prospecting-kanban .kanban-empty {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #90a07d;
+}
+.prospecting-kanban .add-lead {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #70895b;
+  padding: 14px 0;
+}
+.prospect-form label {
+  font-size: 14px;
+  color: #4f6946;
+}
+.prospect-form input,
+.prospect-form select,
+.prospect-form textarea {
+  font-size: 16px;
+}
+.prospect-price-note {
+  font-size: 14px;
+  color: #6a8259;
+  line-height: 1.8;
+  padding: 17px 20px;
+  background: #f2f7eb;
+  border: 1px solid #e4ecda;
+  border-radius: 8px;
+}
+.service-card-bottom {
+  flex-wrap: wrap;
+  row-gap: 14px;
+}
+.service-card-bottom > div {
+  min-width: 0;
+  flex: 1 1 150px;
+}
+.service-card-bottom strong {
+  font-size: 16px;
+  line-height: 1.6;
+  display: block;
+}
+.radar-empty {
+  font-size: 14px;
+  color: #77886a;
+  padding: 20px;
+}
+@media (max-width: 1250px) {
+  .prospecting-kanban {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .subscription-layout {
+    grid-template-columns: 1fr;
+  }
+  .single-plan-card {
+    max-width: none;
+  }
+  .single-plan-price {
+    font-size: 40px;
+  }
+}
+@media (max-width: 700px) {
+  .prospecting-kanban {
+    grid-template-columns: 1fr;
+  }
+  .single-plan-card {
+    padding: 24px;
+  }
+  .single-plan-heading h2 {
+    font-size: 24px;
+  }
+  .single-plan-price {
+    font-size: 36px;
+  }
+  .subscription-explanation .section-title {
+    padding: 23px 23px 0;
+  }
+  .subscription-explanation-body {
+    padding: 20px 23px 25px;
+  }
+  .subscription-benefit > div {
+    gap: 12px;
+  }
+  .prospecting-page .page-actions {
+    width: 100%;
+  }
+  .prospecting-page .page-actions .btn {
+    font-size: 14px;
+    flex: 1;
+  }
+  .prospecting-page .filter-toolbar > select {
+    width: 100%;
+  }
+  .prospecting-page .metrics-grid.three {
+    grid-template-columns: 1fr;
+  }
+  .prospecting-page .metrics-grid.three .metric:last-child {
+    grid-column: auto;
+  }
+  .prospect-card {
+    padding: 22px;
+  }
+  .prospect-actions .btn {
+    font-size: 14px;
+  }
+  .subscription-page .page-title p,
+  .prospecting-page .page-title p {
+    font-size: 16px;
+  }
+  .checkout-split {
+    padding: 17px;
+  }
+  .checkout-split > div {
+    font-size: 14px;
+  }
+  .single-plan-price > span {
+    font-size: 14px;
+  }
+  .prospecting-note {
+    padding: 18px;
+  }
+  .prospecting-kanban .kanban-column {
+    padding: 18px;
+  }
+}

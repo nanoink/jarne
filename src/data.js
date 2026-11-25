@@ -1,3 +1,5 @@
+import { subscriptionPlan } from './config.js';
+
 export const dateOffset = (days = 0) => {
   const date = new Date();
   date.setDate(date.getDate() + days);
@@ -13,7 +15,7 @@ export const services = [
       'Especialistas para proteger seus contratos, orientar decisões e acompanhar os desafios jurídicos da sua empresa.',
     icon: 'Scale',
     color: 'purple',
-    price: 450,
+    billing: 'quoted',
     deadline: '3 a 5 dias úteis',
     specialist: 'p2',
     items: [
@@ -37,7 +39,7 @@ export const services = [
       'Transforme memoriais e quantitativos em orçamentos consistentes, com custos, margens e cronogramas bem definidos.',
     icon: 'Calculator',
     color: 'orange',
-    price: 850,
+    billing: 'quoted',
     deadline: '5 a 7 dias úteis',
     specialist: 'p1',
     items: [
@@ -61,7 +63,7 @@ export const services = [
       'Organize o fluxo de caixa e encontre parceiros para financiar a mobilização, os equipamentos e o crescimento da operação.',
     icon: 'Landmark',
     color: 'blue',
-    price: null,
+    billing: 'quoted',
     deadline: '3 a 7 dias úteis',
     specialist: 'p3',
     items: [
@@ -85,7 +87,7 @@ export const services = [
       'Encontre coberturas adequadas ao seu contrato e acompanhe apólices, documentos e vencimentos em um só lugar.',
     icon: 'ShieldCheck',
     color: 'teal',
-    price: null,
+    billing: 'quoted',
     deadline: '2 a 5 dias úteis',
     specialist: 'p4',
     items: [
@@ -109,7 +111,7 @@ export const services = [
       'Mostre o valor da sua empresa ambiental com conteúdo técnico, posicionamento e campanhas para os clientes certos.',
     icon: 'Megaphone',
     color: 'pink',
-    price: 690,
+    billing: 'quoted',
     deadline: '5 a 10 dias úteis',
     specialist: 'p5',
     items: [
@@ -133,7 +135,7 @@ export const services = [
       'Estruture sua prospecção, organize oportunidades e tenha uma rotina comercial que acompanha o crescimento da empresa.',
     icon: 'ChartNoAxesCombined',
     color: 'green',
-    price: 590,
+    billing: 'included',
     deadline: '5 a 7 dias úteis',
     specialist: 'p6',
     items: [
@@ -153,7 +155,7 @@ export const services = [
       'Acompanhe equipes, medições, custos e prazos dos seus contratos ambientais com clareza do início à entrega.',
     icon: 'HardHat',
     color: 'sand',
-    price: 1200,
+    billing: 'included',
     deadline: '7 a 10 dias úteis',
     specialist: 'p7',
     items: [
@@ -167,55 +169,7 @@ export const services = [
   },
 ];
 
-export const plans = [
-  {
-    id: 'essencial',
-    name: 'Essencial',
-    price: 297,
-    subtitle: 'Uma base sólida para começar.',
-    features: [
-      'Painel da empresa e documentos',
-      'Catálogo completo de especialistas',
-      'Diagnóstico empresarial inicial',
-      'Acompanhamento de solicitações',
-      '5% de desconto em serviços elegíveis',
-    ],
-    discount: 0.05,
-    quota: 0,
-  },
-  {
-    id: 'profissional',
-    name: 'Profissional',
-    price: 797,
-    subtitle: 'Mais apoio para crescer com confiança.',
-    features: [
-      'Tudo do plano Essencial',
-      '2 consultas de orientação por mês',
-      'Reunião mensal de acompanhamento',
-      'Relatório gerencial e apoio comercial',
-      '10% de desconto em serviços elegíveis',
-      'Prioridade no atendimento',
-    ],
-    discount: 0.1,
-    quota: 2,
-  },
-  {
-    id: 'empresarial',
-    name: 'Empresarial',
-    price: 1997,
-    subtitle: 'Sua operação em outra dimensão.',
-    features: [
-      'Tudo do plano Profissional',
-      '5 consultas de orientação por mês',
-      'Gestão de múltiplas obras',
-      'Gestor de relacionamento dedicado',
-      'Indicadores e reuniões gerenciais',
-      '15% de desconto em serviços elegíveis',
-    ],
-    discount: 0.15,
-    quota: 5,
-  },
-];
+export const plans = [subscriptionPlan];
 
 export const specialists = [
   {
@@ -326,7 +280,7 @@ export const accounts = {
 export function createSeed() {
   const event = (text, days) => ({ id: crypto.randomUUID(), text, date: dateOffset(days) });
   return {
-    version: 1,
+    version: 2,
     company: {
       id: 'c1',
       name: 'Raízes Engenharia Ambiental',
@@ -352,16 +306,15 @@ export function createSeed() {
         city: 'Campinas',
         state: 'SP',
         segment: 'Consultoria ambiental',
-        plan: 'essencial',
+        plan: subscriptionPlan.id,
         active: true,
       },
     ],
     subscription: {
-      plan: 'profissional',
+      plan: subscriptionPlan.id,
       active: true,
       method: 'Cartão de crédito',
       nextBilling: dateOffset(20),
-      used: 1,
     },
     requests: [
       {
@@ -508,8 +461,8 @@ export function createSeed() {
       {
         id: 'FAT-2008',
         company: 'c1',
-        title: 'Plano Profissional · mensalidade',
-        value: 797,
+        title: 'Plano único · mensalidade',
+        value: subscriptionPlan.price,
         status: 'Pendente',
         due: dateOffset(20),
         created: dateOffset(0),
@@ -631,6 +584,41 @@ export function createSeed() {
         status: 'Em andamento',
         notes: 'Preparo de solo e implantação do sistema de irrigação.',
         logs: [],
+      },
+    ],
+    prospects: [
+      {
+        id: 'prospect-1',
+        company: 'EcoNativa Recuperação Ambiental',
+        contact: 'Paula Fernandes',
+        email: 'paula@econativa.demo',
+        phone: '(31) 98888-1122',
+        source: 'Indicação',
+        stage: 'Prospecção',
+        date: dateOffset(2),
+        notes: 'Empresa interessada em organizar a gestão de contratos e obras.',
+      },
+      {
+        id: 'prospect-2',
+        company: 'Horizonte Verde Engenharia',
+        contact: 'Carlos Ribeiro',
+        email: 'carlos@horizonteverde.demo',
+        phone: '(11) 97777-3344',
+        source: 'Site',
+        stage: 'Demonstração',
+        date: dateOffset(1),
+        notes: 'Apresentar a plataforma e a assinatura única de R$ 999,90/mês.',
+      },
+      {
+        id: 'prospect-3',
+        company: 'Terra Boa Soluções Ambientais',
+        contact: 'Beatriz Melo',
+        email: 'beatriz@terraboa.demo',
+        phone: '(21) 96666-5566',
+        source: 'Prospecção ativa',
+        stage: 'Negociação',
+        date: dateOffset(3),
+        notes: 'Aguardando retorno sobre a adesão.',
       },
     ],
     leads: [

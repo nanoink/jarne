@@ -51,13 +51,15 @@ test('Percurso completo: solicitação, proposta, pagamento, execução e avalia
     .getByRole('button', { name: 'Enviar proposta', exact: true })
     .click();
   await expect(page.locator('.page-title .status')).toHaveText('Proposta recebida');
-  await expect(page.locator('.proposal-summary')).toContainText('900,00');
+  await expect(page.locator('.proposal-summary')).toContainText('1.000,00');
   await switchRole(page, 'Empresa');
   await page.goto(requestUrl);
   await page.getByRole('button', { name: 'Analisar proposta' }).click();
   await page.getByRole('checkbox', { name: /Li o escopo/ }).check();
   await page.getByRole('button', { name: 'Aprovar e continuar' }).click();
   await page.getByRole('button', { name: 'Simular pagamento', exact: true }).click();
+  await expect(page.locator('.checkout-split')).toContainText('900,00');
+  await expect(page.locator('.checkout-split')).toContainText('100,00');
   await page.getByRole('button', { name: 'Confirmar pagamento simulado' }).click();
   await expect(page.getByRole('heading', { name: 'Deu tudo certo!' })).toBeVisible();
   await page.getByRole('button', { name: 'Continuar na plataforma' }).click();
@@ -84,24 +86,28 @@ test('Percurso completo: solicitação, proposta, pagamento, execução e avalia
   await expect(page.locator('.rating-display')).toContainText('★★★★');
 });
 
-test('Planos e meios de pagamento atualizam o financeiro e cancelam a cobrança anterior', async ({
-  page,
-}) => {
+test('A assinatura única pode ser cancelada e reativada por R$ 999,90', async ({ page }) => {
   await login(page);
   await page.goto('/planos');
-  await page.getByRole('button', { name: 'Escolher Empresarial' }).click();
+  await expect(page.locator('.single-plan-card')).toHaveCount(1);
+  await expect(page.locator('.single-plan-price')).toContainText('999,90');
+  await page.getByRole('button', { name: 'Cancelar minha assinatura' }).click();
+  await page.getByRole('button', { name: 'Cancelar assinatura', exact: true }).click();
+  await page.getByRole('button', { name: 'Ativar assinatura', exact: true }).click();
   await page.getByRole('button', { name: 'Cartão', exact: true }).click();
   await expect(page.getByText('Cartão fictício pré-configurado.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Confirmar pagamento simulado' }).click();
   await page.getByRole('button', { name: 'Continuar na plataforma' }).click();
-  await expect(page.locator('.subscription-banner')).toContainText('Empresarial');
+  await expect(page.locator('.single-plan-heading .status')).toHaveText('Ativo');
   await page.goto('/financeiro');
-  await expect(page.getByRole('row', { name: /Plano Empresarial/ })).toContainText('Pago');
-  await expect(page.getByRole('row', { name: /Plano Profissional/ })).toContainText('Cancelado');
+  await expect(page.getByRole('row', { name: /Plano único.*adesão/ })).toContainText('Pago');
+  await expect(page.getByRole('row', { name: /Plano único.*mensalidade/ })).toContainText(
+    'Cancelado',
+  );
   await page.goto('/planos');
   await page.getByRole('button', { name: 'Cancelar minha assinatura' }).click();
   await page.getByRole('button', { name: 'Cancelar assinatura', exact: true }).click();
-  await expect(page.locator('.subscription-banner')).toContainText('Acesso avulso');
+  await expect(page.locator('.single-plan-heading .status')).toHaveText('Cancelado');
 });
 
 test('Upload, download e exclusão de documentos funcionam na sessão', async ({ page }) => {
@@ -208,14 +214,7 @@ test('Todas as telas carregam sem erros de execução nos três perfis', async (
     await expect(page.locator('main h1')).toBeVisible();
   }
   await switchRole(page, 'Administrador');
-  for (const path of [
-    '/',
-    '/empresas',
-    '/relatorios',
-    '/especialistas',
-    '/financeiro',
-    '/suporte',
-  ]) {
+  for (const path of ['/', '/empresas', '/relatorios', '/prospeccao', '/financeiro', '/suporte']) {
     await page.goto(path);
     await expect(page.locator('main h1')).toBeVisible();
   }
@@ -247,7 +246,7 @@ test('PDFs são arquivos válidos e o boleto conclui a simulação da mensalidad
   expect((await boletoEvent).suggestedFilename()).toBe('Boleto-demonstrativo.pdf');
   await page.getByRole('button', { name: 'Confirmar pagamento simulado' }).click();
   await page.getByRole('button', { name: 'Continuar na plataforma' }).click();
-  await expect(page.getByRole('row', { name: /Plano Profissional/ })).toContainText('Pago');
+  await expect(page.getByRole('row', { name: /Plano único/ })).toContainText('Pago');
 });
 
 test('Mensagens persistem e o cancelamento encerra a fatura pendente', async ({ page }) => {
@@ -303,4 +302,169 @@ test('Administrador cadastra empresas, responde suporte e a busca global funcion
   await expect(
     page.getByRole('dialog').getByRole('link', { name: /Orçamento de hidrossemeadura/ }),
   ).toBeVisible();
+});
+
+test('Catálogo sem preços antecipados e painéis sem as seções removidas', async ({ page }) => {
+  await login(page);
+  await expect(page.locator('.plan-summary')).toHaveCount(0);
+  await page.goto('/servicos');
+  await expect(page.locator('.catalog-grid')).not.toContainText('R$');
+  await expect(
+    page.locator('.catalog-grid').getByText('Gratuito para clientes', { exact: true }),
+  ).toHaveCount(2);
+  await expect(
+    page.locator('.catalog-grid').getByText('Sob proposta', { exact: true }),
+  ).toHaveCount(5);
+  await page
+    .locator('.service-card')
+    .filter({ has: page.getByRole('heading', { name: 'Apoio jurídico', exact: true }) })
+    .getByRole('button', { name: 'Conhecer', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).not.toContainText('R$');
+  await expect(page.getByRole('dialog')).toContainText('negociados diretamente');
+  await page.getByRole('button', { name: 'Fechar janela' }).click();
+  await switchRole(page, 'Prestador');
+  await expect(page.locator('.services-section')).toHaveCount(0);
+  await switchRole(page, 'Administrador');
+  await expect(page.locator('.services-section')).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Especialistas', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Minha assinatura', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Catálogo de serviços', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Prospecção de clientes', exact: true }),
+  ).toBeVisible();
+  for (const path of ['/planos', '/especialistas', '/servicos']) {
+    await page.goto(path);
+    await expect(page).toHaveURL('http://127.0.0.1:5173/');
+  }
+});
+
+test('O prestador acompanha 90% líquido e o repasse de 10% em cada serviço', async ({ page }) => {
+  await login(page, 'Prestador');
+  await page.goto('/financeiro');
+  const service = page.getByRole('row', { name: /Orçamento para recuperação de taludes/ });
+  await expect(service).toContainText('2.160,00');
+  await expect(service).toContainText('240,00');
+  await expect(page.locator('.metric').filter({ hasText: 'Você recebe (90%)' })).toContainText(
+    '3.780,00',
+  );
+  await expect(
+    page.locator('.metric').filter({ hasText: 'Repasse à plataforma (10%)' }),
+  ).toContainText('420,00');
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exportar extrato' }).click();
+  const csv = await fs.readFile(await (await downloadEvent).path(), 'utf8');
+  expect(csv).toContain('Especialista (90%)');
+  expect(csv).toContain('Plataforma (10%)');
+  expect(csv).toContain('2160');
+});
+
+test('Gestão comercial e de obras são aprovadas sem checkout ou fatura', async ({ page }) => {
+  await login(page);
+  for (const service of ['comercial', 'obras']) {
+    const title = `Atendimento gratuito de ${service}`;
+    await page.goto(`/solicitacoes/nova?servico=${service}`);
+    await page.getByLabel('Título da solicitação').fill(title);
+    await page
+      .getByLabel('Descreva o que você precisa')
+      .fill('Organizar os processos da empresa com escopo, prazo e acompanhamento detalhado.');
+    await page.getByRole('button', { name: 'Enviar solicitação', exact: true }).click();
+    const url = page.url();
+    await switchRole(page, 'Administrador');
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Enviar proposta', exact: true }).click();
+    await expect(page.getByLabel('Valor bruto (R$)')).toHaveValue('0');
+    await expect(page.getByLabel('Valor bruto (R$)')).not.toBeEditable();
+    await page
+      .getByLabel('Escopo e entregáveis')
+      .fill('Acompanhamento gratuito dos processos da empresa, com escopo e prazo acordados.');
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Enviar proposta', exact: true })
+      .click();
+    await switchRole(page, 'Empresa');
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Analisar proposta' }).click();
+    await page.getByRole('checkbox', { name: /Li o escopo/ }).check();
+    await page.getByRole('button', { name: 'Aprovar e continuar' }).click();
+    await expect(page.locator('.page-title .status')).toHaveText('Contratado');
+    await expect(page.getByRole('button', { name: 'Simular pagamento', exact: true })).toHaveCount(
+      0,
+    );
+    await page.goto('/financeiro');
+    await expect(page.getByRole('row', { name: title })).toHaveCount(0);
+  }
+});
+
+test('Prospecção administrativa persiste e converte o contato em empresa sem alterar o CRM do cliente', async ({
+  page,
+}) => {
+  await login(page, 'Administrador');
+  await page.goto('/prospeccao');
+  await page.getByRole('button', { name: 'Novo prospecto', exact: true }).click();
+  await page.getByLabel('Empresa interessada').fill('Nova Semente Ambiental');
+  await page.getByLabel('Pessoa de contato').fill('Maria de Exemplo');
+  await page.getByLabel('E-mail do contato').fill('maria@example.com');
+  await page.getByLabel('Telefone do contato').fill('31999998888');
+  await page
+    .getByLabel('Observações', { exact: true })
+    .fill('Interessada na assinatura única e no controle de obras.');
+  await page.getByRole('button', { name: 'Salvar prospecto' }).click();
+  await page.getByLabel('Etapa do prospecto Nova Semente Ambiental').selectOption('Negociação');
+  await page.reload();
+  const card = page
+    .locator('.prospect-card')
+    .filter({ has: page.getByRole('heading', { name: 'Nova Semente Ambiental', exact: true }) });
+  await expect(card).toContainText('maria@example.com');
+  await expect(page.locator('.stage-2')).toContainText('Nova Semente Ambiental');
+  await card.getByRole('link', { name: 'Cadastrar como cliente' }).click();
+  await expect(page.getByLabel('Razão social')).toHaveValue('Nova Semente Ambiental');
+  await page.getByLabel('CNPJ demonstrativo').fill('11222333000181');
+  await page.getByLabel('Cidade', { exact: true }).fill('Belo Horizonte');
+  await page.getByRole('button', { name: 'Salvar empresa' }).click();
+  await expect(page.getByRole('row', { name: /Nova Semente Ambiental/ })).toBeVisible();
+  await page.goto('/prospeccao');
+  await expect(page.locator('.stage-3')).toContainText('Nova Semente Ambiental');
+  await expect(card.getByRole('link', { name: 'Empresa cadastrada' })).toBeVisible();
+  await switchRole(page, 'Empresa');
+  await page.goto('/comercial');
+  await expect(page.locator('.kanban')).not.toContainText('Nova Semente Ambiental');
+  await page.goto('/prospeccao');
+  await expect(page).toHaveURL('http://127.0.0.1:5173/');
+});
+
+test('Uma sessão anterior é atualizada sem perder o cadastro ou as solicitações', async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto('/empresa');
+  await page.getByLabel('Nome de exibição').fill('Empresa preservada na atualização');
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
+  await page.evaluate(() => {
+    const cache = JSON.parse(sessionStorage.getItem('vereda.demo.data.v1'));
+    cache.version = 1;
+    cache.subscription.plan = 'profissional';
+    cache.invoices.find((invoice) => invoice.kind === 'subscription').value = 797;
+    delete cache.prospects;
+    sessionStorage.setItem('vereda.demo.data.v1', JSON.stringify(cache));
+  });
+  await page.reload();
+  await expect(page.getByLabel('Nome de exibição')).toHaveValue(
+    'Empresa preservada na atualização',
+  );
+  await page.goto('/financeiro');
+  await expect(page.getByRole('row', { name: /Plano único/ })).toContainText('999,90');
+  await page.goto('/solicitacoes/VR-1048');
+  await expect(
+    page.getByRole('heading', { name: 'Orçamento para recuperação de taludes', exact: true }),
+  ).toBeVisible();
+  await switchRole(page, 'Administrador');
+  await page.goto('/prospeccao');
+  await expect(page.getByRole('button', { name: 'Novo prospecto', exact: true })).toBeVisible();
 });

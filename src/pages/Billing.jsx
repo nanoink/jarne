@@ -1,8 +1,16 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { plans, dateOffset } from '../data';
+import { dateOffset } from '../data';
+import { subscriptionPlan } from '../config';
 import { useStore } from '../store';
-import { formatDate, money, nextId, nextMonth, settleInvoice } from '../domain';
+import {
+  formatDate,
+  money,
+  nextId,
+  nextMonth,
+  settleInvoice,
+  splitServicePayment,
+} from '../domain';
 import {
   Confirm,
   Empty,
@@ -12,13 +20,14 @@ import {
   Modal,
   PageTitle,
   SearchInput,
+  SectionTitle,
   Status,
   downloadPDF,
   exportCSV,
 } from '../components';
 
 export function Checkout({ invoice, plan, onClose }) {
-  const { data, update, notify } = useStore();
+  const { update, notify } = useStore();
   const [method, setMethod] = useState('Pix');
   const [confirmed, setConfirmed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -34,13 +43,12 @@ export function Checkout({ invoice, plan, onClose }) {
           active: true,
           method,
           nextBilling: nextMonth(dateOffset()),
-          used: Math.min(current.subscription.used, plan.quota),
         },
         invoices: [
           {
             id: nextId(current.invoices, 'FAT', 2008),
             company: 'c1',
-            title: `Plano ${plan.name} · adesão demonstrativa`,
+            title: `${plan.name} · adesão demonstrativa`,
             value: plan.price,
             status: 'Pago',
             due: dateOffset(),
@@ -78,7 +86,7 @@ export function Checkout({ invoice, plan, onClose }) {
           <h2>Deu tudo certo!</h2>
           <p>
             {plan
-              ? `O plano ${plan.name} está ativo para sua empresa.`
+              ? 'Sua assinatura está ativa para sua empresa.'
               : 'Sua fatura foi marcada como paga. Você já pode acompanhar a próxima etapa.'}
           </p>
           <strong>{money(value)}</strong>
@@ -94,10 +102,26 @@ export function Checkout({ invoice, plan, onClose }) {
             <div className="checkout-summary">
               <div>
                 <small>{plan ? 'ASSINATURA MENSAL' : invoice.id}</small>
-                <strong>{plan ? `Plano ${plan.name}` : invoice.title}</strong>
+                <strong>{plan ? plan.name : invoice.title}</strong>
               </div>
               <b>{money(value)}</b>
             </div>
+            {!plan && invoice.kind === 'service' && (
+              <div className="checkout-split" aria-label="Distribuição do pagamento">
+                <div>
+                  <span>Especialista · 90%</span>
+                  <strong>{money(splitServicePayment(value).specialist)}</strong>
+                </div>
+                <div>
+                  <span>Plataforma · 10%</span>
+                  <strong>{money(splitServicePayment(value).platform)}</strong>
+                </div>
+                <p>
+                  A comissão está incluída no valor aprovado; não há acréscimo ao total. Repasse
+                  simulado.
+                </p>
+              </div>
+            )}
             <div className="payment-tabs" role="group" aria-label="Forma de pagamento">
               {[
                 { name: 'Pix', icon: 'QrCode' },
@@ -194,9 +218,8 @@ export function Checkout({ invoice, plan, onClose }) {
             </label>
             {plan && (
               <p className="payment-terms">
-                Plano de {money(value)}/mês. Na demonstração, a alteração é imediata, sem pró-rata.
-                A cobrança pendente do plano anterior é cancelada. Cancelamento disponível na tela
-                de planos.
+                Assinatura única de {money(value)}/mês. A ativação é imediata nesta demonstração e
+                substitui uma mensalidade pendente. Cancelamento disponível em Minha assinatura.
               </p>
             )}
             <div className="info-note">
@@ -232,6 +255,13 @@ export function Finance() {
   const paid = invoices.filter((i) => i.status === 'Pago');
   const pending = invoices.filter((i) => i.status === 'Pendente');
   const totalPaid = paid.reduce((a, i) => a + i.value, 0);
+  const specialistTotal = paid.reduce(
+    (total, invoice) => total + splitServicePayment(invoice.value).specialist,
+    0,
+  );
+  const platformTotal = paid
+    .filter((invoice) => invoice.kind === 'service')
+    .reduce((total, invoice) => total + splitServicePayment(invoice.value).platform, 0);
   const filtered = invoices.filter(
     (i) =>
       `${i.title} ${i.id}`.toLowerCase().includes(query.toLowerCase()) &&
@@ -252,11 +282,22 @@ export function Finance() {
           className="btn btn-secondary"
           onClick={() =>
             exportCSV('vereda-financeiro.csv', [
-              ['Fatura', 'Descrição', 'Valor', 'Status', 'Vencimento', 'Meio'],
+              [
+                'Fatura',
+                'Descrição',
+                'Valor bruto',
+                'Especialista (90%)',
+                'Plataforma (10%)',
+                'Status',
+                'Vencimento',
+                'Meio',
+              ],
               ...filtered.map((i) => [
                 i.id,
                 i.title,
-                provider ? i.value * 0.8 : i.value,
+                i.value,
+                i.kind === 'service' ? splitServicePayment(i.value).specialist : '',
+                i.kind === 'service' ? splitServicePayment(i.value).platform : '',
                 i.status,
                 i.due,
                 i.method,
@@ -270,23 +311,23 @@ export function Finance() {
       </PageTitle>
       <div className="metrics-grid three">
         <Metric
-          title={provider ? 'Remuneração prevista' : 'Total pago'}
-          value={money(provider ? totalPaid * 0.8 : totalPaid)}
+          title={provider ? 'Você recebe (90%)' : 'Total pago'}
+          value={money(provider ? specialistTotal : totalPaid)}
           icon="CircleCheck"
           detail={
             provider
-              ? '80% dos serviços pagos · ilustrativo'
+              ? 'valor líquido após a comissão de 10%'
               : `${paid.length} pagamentos confirmados`
           }
         />
         <Metric
-          title={provider ? 'Taxa ilustrativa da plataforma' : 'Em aberto'}
-          value={money(provider ? totalPaid * 0.2 : pending.reduce((a, i) => a + i.value, 0))}
+          title={provider ? 'Repasse à plataforma (10%)' : 'Em aberto'}
+          value={money(provider ? platformTotal : pending.reduce((a, i) => a + i.value, 0))}
           icon={provider ? 'Percent' : 'Clock3'}
           color="orange"
           detail={
             provider
-              ? '20% sobre os serviços · sem repasse real'
+              ? '10% dos serviços pagos · simulação'
               : `${pending.length} fatura(s) para acompanhar`
           }
         />
@@ -308,8 +349,9 @@ export function Finance() {
         <div className="info-note finance-note">
           <Icon name="Info" />
           <p>
-            Os percentuais de remuneração são exemplos para demonstrar o painel. Nenhum repasse é
-            realizado nesta versão.
+            A divisão dos honorários é de 90% para o especialista e 10% para a plataforma. Não se
+            aplica ao valor de empréstimos, prêmios de seguros ou à mensalidade. Nenhum repasse real
+            é realizado nesta versão.
           </p>
         </div>
       )}
@@ -335,7 +377,8 @@ export function Finance() {
               <tr>
                 <th>Descrição</th>
                 <th>Vencimento</th>
-                <th>{provider ? 'Remuneração (80%)' : 'Valor'}</th>
+                <th>{provider ? 'Você recebe (90%)' : 'Valor'}</th>
+                {role !== 'cliente' && <th>Plataforma (10%)</th>}
                 <th>Status</th>
                 <th>Ações</th>
               </tr>
@@ -357,7 +400,14 @@ export function Finance() {
                     </div>
                   </td>
                   <td className="nowrap">{formatDate(i.due)}</td>
-                  <td className="money-cell">{money(provider ? i.value * 0.8 : i.value)}</td>
+                  <td className="money-cell">
+                    {money(provider ? splitServicePayment(i.value).specialist : i.value)}
+                  </td>
+                  {role !== 'cliente' && (
+                    <td className="money-cell">
+                      {i.kind === 'service' ? money(splitServicePayment(i.value).platform) : '—'}
+                    </td>
+                  )}
                   <td>
                     <Status>{i.status}</Status>
                   </td>
@@ -371,7 +421,10 @@ export function Finance() {
                           Pagar
                         </button>
                       )}
-                      <InvoiceDownload invoice={i} />
+                      <InvoiceDownload
+                        invoice={i}
+                        showSplit={role !== 'cliente' && i.kind === 'service'}
+                      />
                     </div>
                   </td>
                 </tr>
@@ -402,149 +455,134 @@ export function Finance() {
 }
 
 export function Plans() {
-  const { data, role, update, notify } = useStore();
-  const [selected, setSelected] = useState(null);
+  const { data, update, notify } = useStore();
+  const [checkout, setCheckout] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const current = plans.find((p) => p.id === data.subscription.plan);
   return (
-    <>
+    <div className="subscription-page">
       <PageTitle
-        eyebrow="CRESÇA NO SEU RITMO"
-        title="Um plano para cada momento."
-        subtitle="Uma rede de apoio para sua empresa ir mais longe, com previsibilidade e confiança."
+        eyebrow="UMA ASSINATURA, TODA A ESTRUTURA"
+        title="Minha assinatura"
+        subtitle="Um único plano para organizar a sua operação e conectar sua empresa a especialistas."
       />
-      {role === 'cliente' && (
-        <div className="subscription-banner">
+      <div className="subscription-layout">
+        <section className="panel single-plan-card">
           <span className="subscription-icon">
-            <Icon name="Sparkles" size={26} />
+            <Icon name="Sprout" size={30} />
           </span>
-          <div>
-            <small>SEU PLANO ATUAL</small>
-            <strong>{data.subscription.active ? current.name : 'Acesso avulso'}</strong>
-            <p>
-              {data.subscription.active
-                ? `Próxima mensalidade: ${formatDate(data.subscription.nextBilling)} · ${money(current.price)}`
-                : 'Sua assinatura foi cancelada. Você pode continuar contratando serviços avulsos.'}
-            </p>
+          <div className="single-plan-heading">
+            <h2>Plano único</h2>
+            <Status>{data.subscription.active ? 'Ativo' : 'Cancelado'}</Status>
           </div>
-          <Status>{data.subscription.active ? 'Ativo' : 'Cancelado'}</Status>
-        </div>
-      )}
-      <div className="pricing-heading">
-        <span className="eyebrow">MENOS COMPLICAÇÃO. MAIS POSSIBILIDADES.</span>
-        <h2>Boas conexões fazem sua empresa crescer.</h2>
-        <p>Assinaturas mensais ou contratação avulsa. Você escolhe o melhor caminho.</p>
-      </div>
-      <div className="pricing-grid">
-        {plans.map((p) => (
-          <article
-            className={`pricing-card ${p.id === 'profissional' ? 'featured' : ''}`}
-            key={p.id}
-          >
-            {p.id === 'profissional' && (
-              <div className="pricing-recommended">
-                <Icon name="Sparkles" size={14} />O MAIS ESCOLHIDO
-              </div>
-            )}
-            <span className="pricing-icon">
-              <Icon
-                name={
-                  p.id === 'essencial'
-                    ? 'Sprout'
-                    : p.id === 'profissional'
-                      ? 'TreeDeciduous'
-                      : 'Trees'
-                }
-                size={30}
-              />
-            </span>
-            <h2>{p.name}</h2>
-            <p>{p.subtitle}</p>
-            <div className="pricing-price">
-              {money(p.price)}
-              <small>/mês</small>
-            </div>
-            <button
-              className={`btn btn-full ${p.id === 'profissional' ? 'btn-primary' : 'btn-secondary'}`}
-              disabled={
-                role === 'admin' || (data.subscription.active && data.subscription.plan === p.id)
-              }
-              onClick={() => setSelected(p)}
-            >
-              {role === 'admin'
-                ? 'Plano disponível no catálogo'
-                : data.subscription.active && data.subscription.plan === p.id
-                  ? 'Seu plano atual'
-                  : `Escolher ${p.name}`}
-              <Icon
-                name={
-                  data.subscription.active && data.subscription.plan === p.id
-                    ? 'Check'
-                    : 'ArrowRight'
-                }
-                size={17}
-              />
+          <p>{subscriptionPlan.subtitle}</p>
+          <div className="single-plan-price">
+            {money(subscriptionPlan.price)}
+            <span>/mês</span>
+          </div>
+          <ul className="check-list">
+            {subscriptionPlan.features.map((feature) => (
+              <li key={feature}>
+                <Icon name="Check" size={18} />
+                {feature}
+              </li>
+            ))}
+          </ul>
+          {data.subscription.active ? (
+            <Link className="btn btn-primary btn-full" to="/financeiro">
+              Consultar minhas faturas
+            </Link>
+          ) : (
+            <button className="btn btn-primary btn-full" onClick={() => setCheckout(true)}>
+              Ativar assinatura
             </button>
-            <div className="pricing-divider" />
-            <h4>PARA SEGUIR COM CONFIANÇA</h4>
-            <ul>
-              {p.features.map((f) => (
-                <li key={f}>
-                  <Icon name="Check" size={16} />
-                  {f}
-                </li>
-              ))}
-            </ul>
-          </article>
-        ))}
+          )}
+          {data.subscription.active && (
+            <div className="subscription-renewal">
+              <span>Próxima mensalidade</span>
+              <strong>
+                {formatDate(data.subscription.nextBilling)} · {money(subscriptionPlan.price)}
+              </strong>
+            </div>
+          )}
+        </section>
+        <div className="subscription-explanation">
+          <section className="panel">
+            <SectionTitle title="O que está incluído" />
+            <div className="subscription-explanation-body">
+              <div className="subscription-benefit">
+                <ServiceBenefit
+                  icon="ChartNoAxesCombined"
+                  title="Gestão comercial gratuita"
+                  text="Organize oportunidades, contatos e negociações da sua empresa sem cobrança adicional."
+                />
+                <ServiceBenefit
+                  icon="HardHat"
+                  title="Gestão de obras gratuita"
+                  text="Acompanhe o orçamento, os custos, o avanço físico e o diário dos seus projetos."
+                />
+              </div>
+            </div>
+          </section>
+          <section className="panel">
+            <SectionTitle title="Atendimento com especialistas" />
+            <div className="subscription-explanation-body">
+              <p>
+                Jurídico, engenharia orçamentista, crédito e capital de giro, seguros e marketing
+                digital têm honorários negociados diretamente com o profissional após a solicitação.
+              </p>
+              <p>
+                Não há tabela de preços nem descontos automáticos. Você recebe o escopo, o valor e o
+                prazo para aprovar antes de contratar.
+              </p>
+              <Link className="text-link" to="/servicos">
+                Explorar serviços
+              </Link>
+            </div>
+          </section>
+        </div>
       </div>
-      <div className="plan-footnotes">
-        <p>
-          Valores e franquias ilustrativos para apresentação. Consultas são orientações de até 30
-          minutos; projetos, ART, honorários de terceiros, seguros, crédito e mídia paga recebem
-          condições próprias. Descontos aplicam-se a serviços profissionais elegíveis e constam na
-          proposta.
-        </p>
-        {role === 'cliente' && data.subscription.active && (
-          <button className="text-link text-danger" onClick={() => setCancelOpen(true)}>
-            Cancelar minha assinatura
-          </button>
-        )}
-      </div>
-      <div className="panel plan-faq">
-        <h2>Um pouco mais de clareza.</h2>
+      <section className="panel plan-faq">
+        <h2>Como funciona a sua assinatura</h2>
         {[
           {
-            q: 'Posso contratar sem assinatura?',
-            a: 'Sim. Escolha um serviço no catálogo, descreva sua demanda e receba uma proposta. Você só contrata depois de aprovar o escopo e o valor.',
+            q: 'Existe mais de um plano?',
+            a: 'Não. A assinatura é única, no valor de R$ 999,90 por mês. Não há faixas, franquias de consulta ou descontos automáticos.',
           },
           {
-            q: 'Como funciona a mudança de plano?',
-            a: 'Nesta demonstração, a mudança é imediata após o pagamento simulado. O valor integral do novo plano é usado como exemplo, sem cálculo proporcional.',
+            q: 'Gestão comercial e de obras têm cobrança adicional?',
+            a: 'Não. As ferramentas e os atendimentos dessas duas áreas são gratuitos para os clientes. Quando houver uma solicitação, você aprova o escopo sem passar pelo checkout.',
           },
           {
-            q: 'O plano inclui crédito ou seguro?',
-            a: 'O plano organiza o acesso e o acompanhamento. O crédito é contratado com a instituição financeira e o seguro com o parceiro habilitado, conforme suas condições.',
+            q: 'Como pago um especialista?',
+            a: 'Depois de negociar com o profissional, aprove a proposta e use o checkout do serviço. Nesta demonstração, Pix, cartão e boleto são simulados. A distribuição prevista dos honorários é de 90% ao profissional e 10% à plataforma, já incluídos no total aprovado.',
           },
           {
-            q: 'Posso cancelar quando precisar?',
-            a: 'Sim. Na demonstração, o cancelamento encerra a assinatura imediatamente e cancela a mensalidade pendente. Os serviços avulsos continuam disponíveis.',
+            q: 'Posso cancelar a assinatura?',
+            a: 'Nesta demonstração, o cancelamento é imediato e cancela a mensalidade pendente. Para reativar, simule o pagamento da assinatura única. Não há cobrança ou integração financeira real.',
           },
-        ].map((f) => (
-          <details key={f.q}>
+        ].map((faq) => (
+          <details key={faq.q}>
             <summary>
-              {f.q}
-              <Icon name="Plus" size={17} />
+              {faq.q}
+              <Icon name="Plus" size={18} />
             </summary>
-            <p>{f.a}</p>
+            <p>{faq.a}</p>
           </details>
         ))}
-      </div>
-      {selected && <Checkout plan={selected} onClose={() => setSelected(null)} />}
+      </section>
+      {data.subscription.active && (
+        <button
+          className="text-link text-danger subscription-cancel"
+          onClick={() => setCancelOpen(true)}
+        >
+          Cancelar minha assinatura
+        </button>
+      )}
+      {checkout && <Checkout plan={subscriptionPlan} onClose={() => setCheckout(false)} />}
       {cancelOpen && (
         <Confirm
           title="Cancelar sua assinatura?"
-          text="O plano será desativado imediatamente nesta demonstração. Mensalidades pendentes serão canceladas e os serviços avulsos continuarão disponíveis."
+          text="A assinatura será desativada imediatamente na demonstração e a mensalidade pendente será cancelada. Não haverá cobrança real."
           danger
           label="Cancelar assinatura"
           onClose={() => setCancelOpen(false)}
@@ -552,16 +590,30 @@ export function Plans() {
             update((current) => ({
               ...current,
               subscription: { ...current.subscription, active: false },
-              invoices: current.invoices.map((i) =>
-                i.kind === 'subscription' && i.status === 'Pendente'
-                  ? { ...i, status: 'Cancelado' }
-                  : i,
+              invoices: current.invoices.map((invoice) =>
+                invoice.kind === 'subscription' && invoice.status === 'Pendente'
+                  ? { ...invoice, status: 'Cancelado' }
+                  : invoice,
               ),
             }));
             notify('Assinatura cancelada na demonstração.');
           }}
         />
       )}
-    </>
+    </div>
+  );
+}
+
+function ServiceBenefit({ icon, title, text }) {
+  return (
+    <div>
+      <span className="service-icon tone-green">
+        <Icon name={icon} size={24} />
+      </span>
+      <div>
+        <h3>{title}</h3>
+        <p>{text}</p>
+      </div>
+    </div>
   );
 }

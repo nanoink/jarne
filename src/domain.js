@@ -1,3 +1,5 @@
+import { PLATFORM_FEE_RATE, isIncludedService } from './config.js';
+
 export const money = (value) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(value) || 0);
 export const shortMoney = (value) =>
@@ -27,8 +29,55 @@ export const stageProgress = (status) =>
     Concluído: 100,
     Cancelado: 0,
   })[status] || 0;
-export function calculatePrice(value, discount = 0) {
-  return Math.round(Number(value) * (1 - discount) * 100) / 100;
+export function splitServicePayment(value) {
+  const totalCents = Math.round(Math.max(0, Number(value) || 0) * 100);
+  const feeCents = Math.round(totalCents * PLATFORM_FEE_RATE);
+  return { platform: feeCents / 100, specialist: (totalCents - feeCents) / 100 };
+}
+export function approveServiceProposal(state, requestId, today) {
+  const request = state.requests.find((item) => item.id === requestId);
+  if (!request || request.status !== 'Proposta recebida' || !request.proposal) return state;
+  const included = isIncludedService(request.service);
+  if (!included && (!Number.isFinite(request.proposal.value) || request.proposal.value <= 0))
+    return state;
+  return {
+    ...state,
+    requests: state.requests.map((item) =>
+      item.id === requestId
+        ? {
+            ...item,
+            value: included ? 0 : item.proposal.value,
+            status: included ? 'Contratado' : 'Aguardando pagamento',
+            history: [
+              ...item.history,
+              {
+                id: crypto.randomUUID(),
+                text: included
+                  ? 'Atendimento gratuito aprovado pela empresa, sem cobrança adicional'
+                  : 'Proposta aprovada e aceite demonstrativo registrado',
+                date: today,
+              },
+            ],
+          }
+        : item,
+    ),
+    invoices: included
+      ? state.invoices
+      : [
+          {
+            id: nextId(state.invoices, 'FAT', 2008),
+            company: request.company,
+            request: requestId,
+            title: request.title,
+            value: request.proposal.value,
+            status: 'Pendente',
+            due: today,
+            created: today,
+            kind: 'service',
+          },
+          ...state.invoices,
+        ],
+  };
 }
 export function nextMonth(date) {
   const value = new Date(`${date}T12:00:00`);
