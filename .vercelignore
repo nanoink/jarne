@@ -1,0 +1,10 @@
+.env*
+**/.env*
+api/.dev.vars*
+ops/
+.agents/
+tests/
+test-results/
+playwright-report/
+docs/
+.git/

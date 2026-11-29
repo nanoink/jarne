@@ -22,7 +22,7 @@ import {
 } from '../components';
 
 export function Documents() {
-  const { data, role, visibleRequests, update, notify } = useStore();
+  const { data, role, visibleRequests, update, notify, mode, uploadDocument } = useStore();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [modal, setModal] = useState(false);
@@ -44,7 +44,10 @@ export function Documents() {
     const form = new FormData(e.currentTarget);
     setBusy(true);
     try {
-      const doc = await readUpload(form.get('file'), data.documents);
+      const doc =
+        mode === 'neon'
+          ? await uploadDocument(form.get('file'), form.get('request'), form.get('category'))
+          : await readUpload(form.get('file'), data.documents);
       update((current) => ({
         ...current,
         documents: [
@@ -57,7 +60,7 @@ export function Documents() {
           ...current.documents,
         ],
       }));
-      notify('Documento adicionado à demonstração.');
+      notify(mode === 'neon' ? 'Documento salvo.' : 'Documento adicionado à demonstração.');
       setModal(false);
     } catch (error) {
       notify(error.message, 'error');
@@ -252,8 +255,12 @@ export function Documents() {
           <div className="modal-body">
             {preview.content ? (
               <div className="document-preview preserve-lines">{preview.content}</div>
-            ) : preview.dataUrl?.startsWith('data:image/') ? (
-              <img className="image-preview" src={preview.dataUrl} alt={preview.name} />
+            ) : preview.previewUrl || preview.dataUrl?.startsWith('data:image/') ? (
+              <img
+                className="image-preview"
+                src={preview.previewUrl || preview.dataUrl}
+                alt={preview.name}
+              />
             ) : (
               <div className="empty">
                 <Icon name="FileText" size={40} />
@@ -270,7 +277,7 @@ export function Documents() {
       {remove && (
         <Confirm
           title="Excluir este documento?"
-          text={`O arquivo “${remove.name}” será removido desta demonstração.`}
+          text={`O arquivo “${remove.name}” será removido.`}
           label="Excluir documento"
           danger
           onClose={() => setRemove(null)}
@@ -619,13 +626,19 @@ const stages = ['Prospecção', 'Proposta', 'Negociação', 'Fechado'];
 export function Commercial() {
   const { data, update, notify } = useStore();
   const [edit, setEdit] = useState(null);
+  const [work, setWork] = useState(null);
   const [query, setQuery] = useState('');
   const [remove, setRemove] = useState(null);
-  const open = data.leads.filter((l) => l.stage !== 'Fechado');
+  const visibleLeads = data.leads.filter(
+    (lead) => !lead.recipientId || lead.recipientId === data.company.id,
+  );
+  const open = visibleLeads.filter((l) => l.stage !== 'Fechado');
+  const closed = visibleLeads.filter((l) => l.stage === 'Fechado');
   function save(e) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const lead = {
+      ...edit,
       id: edit.id || crypto.randomUUID(),
       name: form.get('name').trim(),
       company: form.get('company').trim(),
@@ -651,7 +664,7 @@ export function Commercial() {
           onClick={() =>
             exportCSV('vereda-oportunidades.csv', [
               ['Oportunidade', 'Empresa', 'Contato', 'Valor', 'Etapa', 'Próximo contato'],
-              ...data.leads.map((l) => [l.name, l.company, l.contact, l.value, l.stage, l.date]),
+              ...visibleLeads.map((l) => [l.name, l.company, l.contact, l.value, l.stage, l.date]),
             ])
           }
         >
@@ -672,16 +685,14 @@ export function Commercial() {
         />
         <Metric
           title="Negócios conquistados"
-          value={shortMoney(
-            data.leads.filter((l) => l.stage === 'Fechado').reduce((a, l) => a + l.value, 0),
-          )}
+          value={shortMoney(closed.reduce((a, l) => a + l.value, 0))}
           icon="Trophy"
           color="orange"
           detail="valor das oportunidades fechadas"
         />
         <Metric
           title="Taxa de fechamento"
-          value={`${data.leads.length ? Math.round((data.leads.filter((l) => l.stage === 'Fechado').length / data.leads.length) * 100) : 0}%`}
+          value={`${visibleLeads.length ? Math.round((closed.length / visibleLeads.length) * 100) : 0}%`}
           icon="Target"
           color="blue"
           detail="fechadas / total cadastrado"
@@ -700,7 +711,7 @@ export function Commercial() {
       </div>
       <div className="kanban">
         {stages.map((stage, index) => {
-          const leads = data.leads.filter(
+          const leads = visibleLeads.filter(
             (l) =>
               l.stage === stage &&
               `${l.name} ${l.company}`.toLowerCase().includes(query.toLowerCase()),
@@ -725,11 +736,20 @@ export function Commercial() {
                     </button>
                   </div>
                   <h3>{l.name}</h3>
-                  <strong className="lead-value">{money(l.value)}</strong>
-                  <span className="lead-contact">
-                    <Icon name="UserRound" size={13} />
-                    {l.contact}
-                  </span>
+                  <strong className="lead-value">
+                    {!l.value && l.workDetails ? 'A definir' : money(l.value)}
+                  </strong>
+                  {l.contact && (
+                    <span className="lead-contact">
+                      <Icon name="UserRound" size={13} />
+                      {l.contact}
+                    </span>
+                  )}
+                  {l.workDetails && (
+                    <button className="text-link" type="button" onClick={() => setWork(l)}>
+                      <Icon name="HardHat" size={15} /> Detalhes da obra
+                    </button>
+                  )}
                   <div className="lead-footer">
                     <span>
                       <Icon name="CalendarDays" size={13} />
@@ -798,7 +818,12 @@ export function Commercial() {
                 </label>
                 <label>
                   Contato
-                  <input name="contact" defaultValue={edit.contact} maxLength={80} required />
+                  <input
+                    name="contact"
+                    defaultValue={edit.contact}
+                    maxLength={80}
+                    required={!edit.workDetails}
+                  />
                 </label>
               </div>
               <div className="form-row">
@@ -807,7 +832,7 @@ export function Commercial() {
                   <input
                     name="value"
                     type="number"
-                    min="1"
+                    min={edit.workDetails ? 0 : 1}
                     max="1000000000"
                     step="0.01"
                     defaultValue={edit.value}
@@ -837,6 +862,36 @@ export function Commercial() {
           </form>
         </Modal>
       )}
+      {work && (
+        <Modal title={work.name} subtitle={work.company} onClose={() => setWork(null)}>
+          <div className="modal-body">
+            <p className="muted">Obra encaminhada pela Vereda</p>
+            {work.workDetails.location && (
+              <p>
+                <strong>Local da obra</strong>
+                <br />
+                {work.workDetails.location}
+              </p>
+            )}
+            {work.workDetails.notes && <p className="preserve-lines">{work.workDetails.notes}</p>}
+            {work.workDetails.sourceUrl && (
+              <a
+                className="text-link"
+                href={work.workDetails.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Consultar fonte <Icon name="ArrowUpRight" size={16} />
+              </a>
+            )}
+          </div>
+          <div className="modal-footer">
+            <button className="btn btn-secondary" type="button" onClick={() => setWork(null)}>
+              Fechar
+            </button>
+          </div>
+        </Modal>
+      )}
       {remove && (
         <Confirm
           title="Excluir esta oportunidade?"
@@ -858,6 +913,7 @@ export function Commercial() {
 }
 
 function CompanyFields({ company = {}, admin = false }) {
+  const { mode } = useStore();
   return (
     <>
       <div className="form-row">
@@ -878,7 +934,7 @@ function CompanyFields({ company = {}, admin = false }) {
       </div>
       <div className="form-row">
         <label>
-          CNPJ demonstrativo
+          {mode === 'neon' ? 'CNPJ' : 'CNPJ demonstrativo'}
           <input
             name="cnpj"
             defaultValue={company.cnpj}
@@ -968,7 +1024,7 @@ function CompanyFields({ company = {}, admin = false }) {
   );
 }
 export function Company() {
-  const { data, update, notify } = useStore();
+  const { data, update, notify, mode } = useStore();
   return (
     <>
       <PageTitle
@@ -997,7 +1053,9 @@ export function Company() {
               <h2>{data.company.shortName}</h2>
               <p>{data.company.segment}</p>
             </div>
-            <span className="category-pill">Cadastro demo</span>
+            <span className="category-pill">
+              {mode === 'neon' ? 'Dados da empresa' : 'Cadastro demo'}
+            </span>
           </div>
           <CompanyFields company={data.company} />
           <label>
@@ -1025,10 +1083,10 @@ export function Company() {
           </p>
           <div className="info-note">
             <Icon name="Info" size={18} />
-            <p>Cadastro demonstrativo, sem consulta ou validação de CNPJ em serviços externos.</p>
+            <p>Confira seus dados e mantenha as informações de contato atualizadas.</p>
           </div>
-          <Link to="/planos" className="text-link">
-            Gerenciar minha assinatura
+          <Link to={mode === 'neon' ? '/solicitacoes' : '/planos'} className="text-link">
+            {mode === 'neon' ? 'Acompanhar atendimentos' : 'Gerenciar minha assinatura'}
             <Icon name="ArrowUpRight" size={16} />
           </Link>
         </aside>
@@ -1038,7 +1096,7 @@ export function Company() {
 }
 
 export function Companies() {
-  const { data, update, notify } = useStore();
+  const { data, update, notify, mode } = useStore();
   const [params, setParams] = useSearchParams();
   const prospect = data.prospects.find(
     (item) => item.id === params.get('prospecto') && !item.companyId,
@@ -1065,9 +1123,9 @@ export function Companies() {
     { ...data.company, plan: data.subscription.plan, active: data.subscription.active },
     ...(data.otherCompanies || []),
   ];
-  const filtered = companies.filter((c) =>
-    `${c.name} ${c.cnpj}`.toLowerCase().includes(query.toLowerCase()),
-  );
+  const filtered = companies
+    .filter((c) => c.id)
+    .filter((c) => `${c.name} ${c.cnpj}`.toLowerCase().includes(query.toLowerCase()));
   return (
     <>
       <PageTitle
@@ -1090,7 +1148,7 @@ export function Companies() {
               <tr>
                 <th>Empresa</th>
                 <th>Responsável</th>
-                <th>Mensalidade</th>
+                <th>{mode === 'neon' ? 'Cidade' : 'Mensalidade'}</th>
                 <th>Status</th>
                 <th>Ações</th>
               </tr>
@@ -1119,7 +1177,7 @@ export function Companies() {
                       </span>
                     </div>
                   </td>
-                  <td>{money(subscriptionPlan.price)}</td>
+                  <td>{mode === 'neon' ? c.city : money(subscriptionPlan.price)}</td>
                   <td>
                     <Status>{c.active ? 'Ativo' : 'Cancelado'}</Status>
                   </td>
@@ -1162,7 +1220,7 @@ export function Companies() {
                 return;
               }
               update((current) =>
-                edit.id === 'c1'
+                edit.id === current.company.id
                   ? {
                       ...current,
                       company: { ...current.company, ...values },
@@ -1223,12 +1281,15 @@ export function Companies() {
 }
 
 export function Specialists() {
-  const { role, data, update, notify } = useStore();
+  const { role, data, update, notify, mode } = useStore();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [selected, setSelected] = useState(null);
   const [edit, setEdit] = useState(null);
-  const partners = specialists.map((p) => ({ ...p, ...(data.partnerProfiles?.[p.id] || {}) }));
+  const partners = (mode === 'neon' ? data.specialists : specialists).map((p) => ({
+    ...p,
+    ...(data.partnerProfiles?.[p.id] || {}),
+  }));
   const filtered = partners.filter(
     (p) =>
       (!category || p.service === category) &&
@@ -1260,14 +1321,17 @@ export function Specialists() {
           <article key={p.id} className="panel specialist-card">
             <div className="specialist-card-top">
               <span className={`avatar avatar-xl tone-${p.color}`}>{p.initials}</span>
-              <span className="verified-badge" title="Perfil demonstrativo">
+              <span
+                className="verified-badge"
+                title={mode === 'neon' ? 'Especialista cadastrado' : 'Perfil demonstrativo'}
+              >
                 <Icon name="BadgeCheck" size={22} />
               </span>
             </div>
             <h2>{p.name}</h2>
             <p>{p.role}</p>
             <div className="specialist-score">
-              <span>★ {p.rating}</span>
+              <span>{p.rating ? `★ ${p.rating}` : 'Sem avaliações'}</span>
               <small>{p.projects} projetos</small>
             </div>
             <span className="specialist-area">
@@ -1294,7 +1358,8 @@ export function Specialists() {
               <span className={`avatar avatar-xl tone-${selected.color}`}>{selected.initials}</span>
               <div>
                 <strong>
-                  ★ {selected.rating} · {selected.projects} projetos
+                  {selected.rating ? `★ ${selected.rating}` : 'Sem avaliações'} ·{' '}
+                  {selected.projects} projetos
                 </strong>
                 <p>{selected.credential}</p>
               </div>
@@ -1306,7 +1371,11 @@ export function Specialists() {
             </p>
             <div className="info-note">
               <Icon name="Info" size={18} />
-              <p>Nome, avaliação, experiência e registros são fictícios para demonstração.</p>
+              <p>
+                {mode === 'neon'
+                  ? 'Perfil cadastrado pela administração. Consulte o profissional para detalhes do atendimento.'
+                  : 'Nome, avaliação, experiência e registros são fictícios para demonstração.'}
+              </p>
             </div>
             <Link
               className="btn btn-primary btn-full"
@@ -1330,7 +1399,10 @@ export function Specialists() {
               const values = Object.fromEntries(new FormData(e.currentTarget));
               update((current) => ({
                 ...current,
-                partnerProfiles: { ...current.partnerProfiles, [edit.id]: values },
+                partnerProfiles: {
+                  ...current.partnerProfiles,
+                  [edit.id]: { ...current.partnerProfiles[edit.id], ...values },
+                },
               }));
               setEdit(null);
               notify('Perfil do especialista atualizado no diretório.');
@@ -1349,10 +1421,7 @@ export function Specialists() {
                 Registro / apresentação
                 <input name="credential" defaultValue={edit.credential} required maxLength={120} />
               </label>
-              <p className="muted">
-                A edição altera o diretório demonstrativo. O acesso de prestador e o histórico dos
-                serviços mantêm os nomes de exemplo.
-              </p>
+              <p className="muted">Atualize a apresentação do profissional no diretório.</p>
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-secondary" onClick={() => setEdit(null)}>
@@ -1368,7 +1437,7 @@ export function Specialists() {
 }
 
 export function Support() {
-  const { data, role, update, notify } = useStore();
+  const { data, role, update, notify, mode } = useStore();
   const [newTicket, setNewTicket] = useState(false);
   const [detail, setDetail] = useState(null);
   const ticket = data.tickets.find((t) => t.id === detail);
@@ -1393,7 +1462,11 @@ export function Support() {
             <Icon name="Plus" size={17} />
             Abrir atendimento
           </button>
-          <small>Canal demonstrativo · sem envio externo</small>
+          <small>
+            {mode === 'neon'
+              ? 'Acompanhe as respostas aqui na plataforma.'
+              : 'Canal demonstrativo · sem envio externo'}
+          </small>
         </div>
         <section className="panel plan-faq">
           <h2>Talvez a resposta esteja aqui.</h2>
@@ -1403,16 +1476,26 @@ export function Support() {
               a: 'Acesse o catálogo, escolha uma categoria e clique em Solicitar este serviço. Descreva sua demanda, envie os documentos e aguarde a proposta do especialista.',
             },
             {
-              q: 'Como testo o fluxo completo?',
-              a: 'Crie uma solicitação como Empresa. Saia e entre como Administrador para enviar a proposta. Volte como Empresa, aprove e simule o pagamento. O prestador ou administrador inicia e entrega o serviço.',
+              q:
+                mode === 'neon' ? 'Como acompanho um atendimento?' : 'Como testo o fluxo completo?',
+              a:
+                mode === 'neon'
+                  ? 'A administração atribui um especialista, que envia a proposta. Após seu aceite, ele inicia a execução e registra a entrega para sua aprovação. Use a conversa para pedir ajustes.'
+                  : 'Crie uma solicitação como Empresa. Saia e entre como Administrador para enviar a proposta. Volte como Empresa, aprove e simule o pagamento. O prestador ou administrador inicia e entrega o serviço.',
             },
             {
               q: 'Meus dados ficam salvos?',
-              a: 'As alterações ficam na sessão desta aba e sobrevivem ao recarregamento. Ao encerrar a sessão da aba ou restaurar a demonstração, os exemplos iniciais retornam. Navegadores com restauração de sessão podem reabrir os dados.',
+              a:
+                mode === 'neon'
+                  ? 'Sim. Seus registros ficam salvos na conta da empresa. Os documentos ficam disponíveis somente para a empresa, a administração e o especialista responsável pelo atendimento.'
+                  : 'As alterações ficam na sessão desta aba e sobrevivem ao recarregamento. Ao encerrar a sessão da aba ou restaurar a demonstração, os exemplos iniciais retornam. Navegadores com restauração de sessão podem reabrir os dados.',
             },
             {
               q: 'Existe alguma cobrança real?',
-              a: 'Não. Pix, cartão, boleto, contratos e repasses são exemplos de interface. A versão demonstrativa não se conecta a serviços bancários.',
+              a:
+                mode === 'neon'
+                  ? 'O processamento de pagamentos ainda não está habilitado. O aceite da proposta apenas dá continuidade ao atendimento.'
+                  : 'Não. Pix, cartão, boleto, contratos e repasses são exemplos de interface. A versão demonstrativa não se conecta a serviços bancários.',
             },
           ].map((f) => (
             <details key={f.q}>
@@ -1464,7 +1547,10 @@ export function Support() {
                 ...current,
                 tickets: [
                   {
-                    id: nextId(current.tickets, 'AT', 101),
+                    id:
+                      mode === 'neon'
+                        ? `AT-${crypto.randomUUID().slice(0, 8)}`
+                        : nextId(current.tickets, 'AT', 101),
                     title: form.get('title').trim(),
                     text: form.get('text').trim(),
                     status: 'Aberto',
@@ -1474,7 +1560,11 @@ export function Support() {
                 ],
               }));
               setNewTicket(false);
-              notify('Atendimento registrado nesta demonstração.');
+              notify(
+                mode === 'neon'
+                  ? 'Atendimento registrado.'
+                  : 'Atendimento registrado nesta demonstração.',
+              );
             }}
           >
             <div className="modal-body">
@@ -1546,8 +1636,69 @@ export function Support() {
   );
 }
 
+function OperationalReports({ data }) {
+  const completed = data.requests.filter((r) => r.status === 'Concluído'),
+    rated = completed.filter((r) => r.rating);
+  const rows = services.map((s) => [
+    s.name,
+    data.requests.filter((r) => r.service === s.id).length,
+    completed.filter((r) => r.service === s.id).length,
+  ]);
+  return (
+    <>
+      <PageTitle
+        title="Indicadores da operação"
+        subtitle="Solicitações, entregas e avaliações registradas na plataforma."
+      >
+        <button
+          className="btn btn-secondary"
+          onClick={() =>
+            exportCSV('vereda-operacao.csv', [['Área', 'Solicitações', 'Concluídas'], ...rows])
+          }
+        >
+          Exportar relatório
+        </button>
+      </PageTitle>
+      <div className="metrics-grid">
+        <Metric title="Solicitações" value={data.requests.length} icon="ClipboardList" />
+        <Metric title="Entregas concluídas" value={completed.length} icon="CircleCheck" />
+        <Metric
+          title="Empresas"
+          value={[data.company, ...data.otherCompanies].filter((c) => c.id).length}
+          icon="Building2"
+        />
+        <Metric
+          title="Avaliação média"
+          value={
+            rated.length ? (rated.reduce((s, r) => s + r.rating, 0) / rated.length).toFixed(1) : '—'
+          }
+          icon="Star"
+        />
+      </div>
+      <section className="panel chart-panel">
+        <SectionTitle title="Demanda por especialidade" />
+        <div className="category-chart">
+          {rows.map(([name, total, done]) => (
+            <div key={name}>
+              <div>
+                <span>
+                  {name}
+                  <strong>
+                    {total} solicitações · {done} concluídas
+                  </strong>
+                </span>
+                <Progress value={total ? (done / total) * 100 : 0} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
 export function Reports() {
-  const { data } = useStore();
+  const { data, mode } = useStore();
+  if (mode === 'neon') return <OperationalReports data={data} />;
   const paid = data.invoices.filter((i) => i.status === 'Pago');
   const total = paid.reduce((a, i) => a + i.value, 0);
   const companies = [

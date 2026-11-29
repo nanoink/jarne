@@ -586,6 +586,7 @@ export function createSeed() {
         logs: [],
       },
     ],
+    workProspects: [],
     prospects: [
       {
         id: 'prospect-1',

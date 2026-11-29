@@ -1,0 +1,7 @@
+{
+  "project": "jarne",
+  "accountId": "463d66bccfb4e357de792c0bf8a8e040",
+  "documentsBucket": "jarne-documentos",
+  "storageClass": "Standard",
+  "publicAccess": false
+}

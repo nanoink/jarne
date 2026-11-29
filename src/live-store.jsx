@@ -1,106 +1,202 @@
 import { useEffect, useRef, useState } from 'react';
 import { authClient } from './auth';
-import { dateOffset } from './data';
 
-async function workspaceRequest(method = 'GET', body) {
-  const response = await fetch('/api/workspace', {
+export async function api(path, method = 'GET', body) {
+  const response = await fetch(`/api/${path}`, {
     method,
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  const result = await response.json();
+  const result = await response
+    .json()
+    .catch(() => ({ error: 'Serviço temporariamente indisponível. Tente novamente.' }));
   if (!response.ok)
     throw Object.assign(new Error(result.error || 'Não foi possível salvar.'), {
       status: response.status,
     });
   return result;
 }
-
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const collections = [
+  'requests',
+  'works',
+  'leads',
+  'prospects',
+  'workProspects',
+  'tickets',
+  'notifications',
+  'documents',
+];
+function entities(state) {
+  const map = new Map();
+  for (const company of [state.company, ...(state.otherCompanies || [])])
+    if (company.id) map.set(`company:${company.id}`, company);
+  for (const [id, p] of Object.entries(state.partnerProfiles || {}))
+    map.set(`partner:${id}`, { ...p, id });
+  for (const kind of collections)
+    for (const item of state[kind] || []) map.set(`${kind}:${item.id}`, item);
+  return map;
+}
+function diff(before, next) {
+  const a = entities(before),
+    b = entities(next),
+    ops = [];
+  for (const [key, value] of b) {
+    const [kind, id] = key.split(':'),
+      old = a.get(key);
+    if (!old) {
+      if (kind !== 'documents') ops.push({ kind, id, action: 'create', value });
+      continue;
+    }
+    const patch = Object.fromEntries(
+      Object.entries(value).filter(
+        ([field, v]) =>
+          !['id', 'companyName', 'downloadUrl', 'previewUrl', 'history'].includes(field) &&
+          !same(old[field], v),
+      ),
+    );
+    if (Object.keys(patch).length)
+      ops.push({
+        kind,
+        id,
+        action: 'update',
+        patch,
+        ...(kind === 'requests' && patch.messages
+          ? { appendMessages: patch.messages.slice(old.messages.length) }
+          : {}),
+      });
+  }
+  for (const [key] of a)
+    if (!b.has(key)) {
+      const [kind, id] = key.split(':');
+      ops.push({ kind, id, action: 'delete' });
+    }
+  return ops;
+}
+function replay(state, batches) {
+  let next = structuredClone(state);
+  for (const batch of batches)
+    for (const op of batch) {
+      const apply = (old) => ({ ...old, ...op.value, ...op.patch });
+      if (op.kind === 'company') {
+        if (next.company.id === op.id) next.company = apply(next.company);
+        else if (next.otherCompanies.some((c) => c.id === op.id))
+          next.otherCompanies = next.otherCompanies.map((c) => (c.id === op.id ? apply(c) : c));
+        else next.otherCompanies.push(apply({}));
+      } else if (op.kind === 'partner')
+        next.partnerProfiles[op.id] = apply(next.partnerProfiles[op.id]);
+      else if (op.action === 'delete') next[op.kind] = next[op.kind].filter((x) => x.id !== op.id);
+      else if (op.action === 'create') next[op.kind].unshift(op.value);
+      else next[op.kind] = next[op.kind].map((x) => (x.id === op.id ? apply(x) : x));
+    }
+  return next;
+}
 export function LiveStoreProvider({ Context, children, switchMode }) {
-  const [data, setData] = useState(null);
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-  const [saveStatus, setSaveStatus] = useState('saved');
-  const [saveError, setSaveError] = useState('');
-  const [toast, setToast] = useState(null);
+  const [data, setData] = useState(null),
+    [user, setUser] = useState(null),
+    [role, setRole] = useState(null);
+  const [loading, setLoading] = useState(true),
+    [loadError, setLoadError] = useState(''),
+    [saveStatus, setSaveStatus] = useState('saved'),
+    [saveError, setSaveError] = useState(''),
+    [toast, setToast] = useState(null);
+  const generation = useRef(0);
   const state = useRef(null),
-    revision = useRef(0),
-    pending = useRef(null);
-  const inFlight = useRef(null),
+    confirmed = useRef(null),
+    versions = useRef({}),
+    queue = useRef([]),
+    inFlight = useRef(null),
     timer = useRef(null),
-    conflict = useRef(false);
+    blocked = useRef(false),
+    refreshing = useRef(false);
   const notify = (message, type = 'success') =>
     setToast({ message, type, id: crypto.randomUUID() });
-
-  async function attachAccount() {
-    const result = await workspaceRequest();
-    state.current = result.state;
-    revision.current = result.revision;
-    pending.current = null;
-    conflict.current = false;
-    setSaveStatus('saved');
-    setSaveError('');
-    setData(result.state);
-    setUser({
-      ...result.user,
-      label: 'Empresa',
-      company: 'c1',
-      initials: (result.user.name || result.user.email).slice(0, 2).toUpperCase(),
-    });
+  function applyView(result) {
+    versions.current = result.versions;
+    confirmed.current = result.state;
+    state.current = replay(result.state, queue.current);
+    setData(state.current);
+    setUser(result.user);
+    setRole(result.role);
+  }
+  async function refresh() {
+    if (queue.current.length || inFlight.current || refreshing.current) return;
+    refreshing.current = true;
+    const epoch = generation.current;
+    try {
+      const result = await api('workspace');
+      if (epoch === generation.current && !queue.current.length && !inFlight.current)
+        applyView(result);
+    } finally {
+      refreshing.current = false;
+    }
   }
   async function bootstrap() {
     setLoading(true);
     setLoadError('');
     try {
       const result = await authClient.getSession();
-      if (result.error) throw new Error('Não foi possível consultar sua sessão. Tente novamente.');
-      if (result.data?.user) await attachAccount();
-    } catch {
-      setLoadError('Confira sua conexão e tente novamente.');
+      if (result.error) throw new Error('Falha na sessão.');
+      if (result.data?.user) await refresh();
+    } catch (error) {
+      setLoadError(error.message || 'Confira sua conexão e tente novamente.');
     } finally {
       setLoading(false);
     }
   }
   useEffect(() => {
     bootstrap();
-    return () => clearTimeout(timer.current);
+    const interval = setInterval(() => {
+      if (state.current && !document.hidden) refresh().catch(() => {});
+    }, 15000);
+    return () => {
+      clearInterval(interval);
+      clearTimeout(timer.current);
+    };
   }, []);
   useEffect(() => {
-    const preventLoss = (event) => {
-      if (pending.current || inFlight.current) {
-        event.preventDefault();
-        event.returnValue = '';
+    const guard = (e) => {
+      if (queue.current.length || inFlight.current) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     };
-    window.addEventListener('beforeunload', preventLoss);
-    return () => window.removeEventListener('beforeunload', preventLoss);
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
   }, []);
-
   async function flush() {
     clearTimeout(timer.current);
     if (inFlight.current) return inFlight.current;
-    if (conflict.current) throw new Error('Recarregue para resolver o conflito entre abas.');
-    if (!pending.current) return;
-    // Every caller, including logout, awaits the complete drain. Updates made
-    // during an in-flight request must also finish before the session is ended.
+    if (blocked.current) throw new Error('Atualize os dados para resolver a alteração recusada.');
     const task = (async () => {
-      while (pending.current) {
-        const snapshot = pending.current;
-        pending.current = null;
+      while (queue.current.length) {
+        const batch = queue.current[0];
         setSaveStatus('saving');
         try {
-          const result = await workspaceRequest('PUT', {
-            state: snapshot,
-            revision: revision.current,
+          const result = await api('changes', 'POST', {
+            operations: batch.map(({ appendMessages, ...op }) => ({
+              ...op,
+              ...(appendMessages
+                ? {
+                    patch: {
+                      ...op.patch,
+                      messages: [
+                        ...(confirmed.current.requests.find((r) => r.id === op.id)?.messages || []),
+                        ...appendMessages,
+                      ],
+                    },
+                  }
+                : {}),
+              version: versions.current[`${op.kind}:${op.id}`] || 0,
+            })),
           });
-          revision.current = result.revision;
+          queue.current.shift();
+          applyView(result);
         } catch (error) {
-          pending.current ||= snapshot;
-          conflict.current = error.status === 409;
+          blocked.current = error.status >= 400 && error.status < 500 && error.status !== 429;
+          setSaveStatus(blocked.current ? 'conflict' : 'error');
           setSaveError(error.message);
-          setSaveStatus(conflict.current ? 'conflict' : 'error');
           throw error;
         }
       }
@@ -115,50 +211,49 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
     }
   }
   function update(change) {
+    if (blocked.current) {
+      notify('Recarregue os dados antes de continuar.', 'error');
+      return;
+    }
     const next =
       typeof change === 'function' ? change(state.current) : { ...state.current, ...change };
+    const ops = diff(state.current, next);
     state.current = next;
-    pending.current = next;
     setData(next);
-    setSaveStatus(conflict.current ? 'conflict' : 'pending');
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      flush().catch(() => {});
-    }, 250);
+    if (ops.length) {
+      queue.current.push(ops);
+      setSaveStatus('pending');
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => flush().catch(() => {}), 150);
+    }
   }
-  async function login(email, password, name) {
+  async function login(email, password, name, attach = true) {
+    generation.current++;
     let result;
     try {
       result = name
         ? await authClient.signUp.email({ email, password, name })
         : await authClient.signIn.email({ email, password });
-    } catch (error) {
-      if (/invalid (email|password)|incorrect password/i.test(error.message))
-        throw new Error('E-mail ou senha incorretos.');
-      if (/already exists/i.test(error.message))
-        throw new Error('Este e-mail já possui uma conta. Entre com sua senha.');
+    } catch {
       throw new Error('Não foi possível acessar a conta. Confira os dados e tente novamente.');
     }
-    if (result.error) {
-      if (['INVALID_EMAIL_OR_PASSWORD', 'INVALID_PASSWORD'].includes(result.error.code))
-        throw new Error('E-mail ou senha incorretos.');
-      if (result.error.code?.includes('USER_ALREADY_EXISTS'))
-        throw new Error('Este e-mail já possui uma conta. Entre com sua senha.');
+    if (result.error)
       throw new Error(
-        result.error.code === 'EMAIL_NOT_VERIFIED'
-          ? 'Verifique seu e-mail antes de entrar.'
-          : 'Não foi possível acessar a conta. Confira os dados e tente novamente.',
+        result.error.code?.includes('USER_ALREADY_EXISTS')
+          ? 'Este e-mail já possui uma conta. Entre com sua senha.'
+          : 'E-mail ou senha incorretos. Confira os dados de acesso.',
       );
-    }
-    await attachAccount();
+    if (attach) await refresh();
     return true;
   }
   async function logout() {
     try {
       await flush();
-      const result = await authClient.signOut();
-      if (result.error) throw new Error('Não foi possível encerrar a sessão.');
+      generation.current++;
+      const r = await authClient.signOut();
+      if (r.error) throw new Error('Falha ao sair.');
       setUser(null);
+      setRole(null);
       setData(null);
       state.current = null;
       return true;
@@ -167,27 +262,30 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
       return false;
     }
   }
-  const patchRequest = (id, patch, event) =>
+  async function uploadDocument(file, request = '', category = 'Geral') {
+    await flush();
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const result = await api('documents', 'POST', { name: file.name, dataUrl, request, category });
+    versions.current[`documents:${result.document.id}`] =
+      result.versions[`documents:${result.document.id}`];
+    return result.document;
+  }
+  const patchRequest = (id, patch) =>
     update((current) => ({
       ...current,
-      requests: current.requests.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              ...patch,
-              history: event
-                ? [...item.history, { id: crypto.randomUUID(), text: event, date: dateOffset() }]
-                : item.history,
-            }
-          : item,
-      ),
+      requests: current.requests.map((r) => (r.id === id ? { ...r, ...patch } : r)),
     }));
   return (
     <Context.Provider
       value={{
         data,
         user,
-        role: user ? 'cliente' : null,
+        role,
         loading,
         loadError,
         bootstrap,
@@ -206,6 +304,21 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
         saveStatus,
         saveError,
         retrySave: () => flush().catch(() => {}),
+        flush,
+        refresh,
+        uploadDocument,
+        forwardWorkProspect: async (id, organizationId) => {
+          await flush();
+          const result = await api(`admin/work-prospects/${id}/forward`, 'POST', {
+            organizationId,
+          });
+          generation.current++;
+          applyView(result);
+        },
+        acceptInvitation: async (token) => {
+          await flush();
+          applyView(await api(`invitations/${token}/accept`, 'POST', {}));
+        },
       }}
     >
       {children}

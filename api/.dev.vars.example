@@ -15,6 +15,13 @@ NEON_AUTH_COOKIE_SECRET=
 # Gerada por npm run neon:runtime apos as migrations.
 APP_DATABASE_URL=
 
+# R2: credencial exclusiva do bucket privado jarne-documentos. Somente no servidor.
+R2_ACCOUNT_ID=
+R2_ENDPOINT=
+R2_BUCKET_NAME=jarne-documentos
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+
 # Reservada para futura API Cloudflare: conexao DIRETA do papel limitado.
 # No Worker remoto, o binding HYPERDRIVE fornece a conexao; nao publicar DATABASE_URL.
 # Nunca colocar aqui a conexao do administrador ou DATABASE_URL_UNPOOLED.

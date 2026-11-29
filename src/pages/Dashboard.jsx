@@ -6,7 +6,7 @@ import { Icon, Metric, PageTitle, RequestTable, SectionTitle, ServiceIcon } from
 import { Landscape } from '../App';
 
 export default function Dashboard() {
-  const { data, role, user, visibleRequests } = useStore();
+  const { data, role, user, visibleRequests, mode } = useStore();
   const active = visibleRequests.filter((r) => !isClosed(r.status));
   const done = visibleRequests.filter((r) => r.status === 'Concluído');
   const pending = visibleRequests.filter((r) =>
@@ -127,15 +127,21 @@ export default function Dashboard() {
           <>
             <Metric
               title="Empresas na plataforma"
-              value={1 + (data.otherCompanies?.length || 0)}
+              value={
+                mode === 'neon'
+                  ? [data.company, ...(data.otherCompanies || [])].filter((c) => c.id).length
+                  : 1 + (data.otherCompanies?.length || 0)
+              }
               icon="Building2"
               detail="negócios conectados"
             />
             <Metric
-              title="Recebimentos confirmados"
-              value={shortMoney(paid.reduce((a, i) => a + i.value, 0))}
+              title={mode === 'neon' ? 'Entregas concluídas' : 'Recebimentos confirmados'}
+              value={
+                mode === 'neon' ? done.length : shortMoney(paid.reduce((a, i) => a + i.value, 0))
+              }
               icon="Wallet"
-              detail="pagamentos demonstrativos"
+              detail={mode === 'neon' ? 'aprovadas pelas empresas' : 'pagamentos demonstrativos'}
               color="blue"
             />
             <Metric
@@ -147,7 +153,7 @@ export default function Dashboard() {
             />
             <Metric
               title="Especialistas parceiros"
-              value={specialists.length}
+              value={mode === 'neon' ? data.specialists.length : specialists.length}
               icon="Users"
               detail="em 7 áreas de atuação"
               color="purple"
@@ -169,17 +175,32 @@ export default function Dashboard() {
               color="orange"
             />
             <Metric
-              title="Remuneração prevista"
-              value={shortMoney(
-                providerPaid.reduce((a, i) => a + splitServicePayment(i.value).specialist, 0),
-              )}
+              title={mode === 'neon' ? 'Entregas concluídas' : 'Remuneração prevista'}
+              value={
+                mode === 'neon'
+                  ? done.length
+                  : shortMoney(
+                      providerPaid.reduce((a, i) => a + splitServicePayment(i.value).specialist, 0),
+                    )
+              }
               icon="Wallet"
-              detail="90% para você · 10% para a plataforma"
+              detail={
+                mode === 'neon' ? 'aprovadas pela empresa' : '90% para você · 10% para a plataforma'
+              }
               color="blue"
             />
             <Metric
               title="Avaliação média"
-              value="4,9"
+              value={
+                mode === 'neon'
+                  ? done.filter((r) => r.rating).length
+                    ? (
+                        done.reduce((sum, r) => sum + (r.rating || 0), 0) /
+                        done.filter((r) => r.rating).length
+                      ).toFixed(1)
+                    : '—'
+                  : '4,9'
+              }
               icon="Star"
               detail="rede de especialistas"
               color="purple"

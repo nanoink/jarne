@@ -7,7 +7,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build && node scripts/check-client-secrets.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test tests/domain.test.js tests/config.test.js",
+    "test": "node --test tests/domain.test.js tests/config.test.js tests/operational.test.js",
     "test:e2e": "playwright test",
     "test:neon": "playwright test --config playwright.neon.config.js",
     "format": "prettier --write .",
@@ -16,18 +16,25 @@
     "env:check": "node scripts/check-env.mjs",
     "env:ready": "node scripts/check-env.mjs --ready",
     "cloudflare:check": "node scripts/check-cloudflare.mjs",
+    "cloudflare:test:r2": "node scripts/test-r2.mjs",
     "test:config": "node --test tests/config.test.js",
     "dev:ui": "vite --host 127.0.0.1",
     "dev:api": "node --watch scripts/dev-api.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/migrate.mjs",
     "neon:sync-env": "node scripts/sync-neon-env.mjs",
-    "neon:runtime": "node scripts/setup-neon-runtime.mjs"
+    "neon:runtime": "node scripts/setup-neon-runtime.mjs",
+    "test:production": "playwright test --config playwright.production.config.js",
+    "admin:setup": "node scripts/bootstrap-admin.mjs",
+    "documents:cleanup": "node scripts/cleanup-documents.mjs",
+    "deploy:configure": "node scripts/deploy-vercel.mjs --configure",
+    "deploy:production": "node scripts/deploy-vercel.mjs --publish"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": "24.x"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
     "@fontsource-variable/dm-sans": "^5.3.0",
     "@fontsource-variable/manrope": "^5.3.0",
     "@hono/node-server": "^2.1.11",

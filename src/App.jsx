@@ -8,7 +8,9 @@ import Dashboard from './pages/Dashboard';
 import { Catalog, NewRequest, RequestDetail, Requests } from './pages/Requests';
 import { Finance, Plans } from './pages/Billing';
 import Prospecting from './pages/Prospecting';
+import WorkProspecting from './pages/WorkProspecting';
 import LiveLogin from './pages/LiveLogin';
+import Access, { Invitation } from './pages/Access';
 import {
   Documents,
   Works,
@@ -41,7 +43,9 @@ const navigation = [
       },
       { to: '/empresas', label: 'Empresas', icon: 'Building2', roles: ['admin'] },
       { to: '/prospeccao', label: 'Prospecção de clientes', icon: 'Target', roles: ['admin'] },
-      { to: '/especialistas', label: 'Especialistas', icon: 'Users', roles: ['cliente'] },
+      { to: '/prospeccao-obras', label: 'Prospecção de obras', icon: 'HardHat', roles: ['admin'] },
+      { to: '/especialistas', label: 'Especialistas', icon: 'Users', roles: ['cliente', 'admin'] },
+      { to: '/acessos', label: 'Acessos e convites', icon: 'Shield', roles: ['admin'], live: true },
     ],
   },
   {
@@ -268,8 +272,10 @@ function Shell() {
   const unread = role === 'cliente' ? data.notifications.filter((n) => !n.read).length : actionable;
   const activeNav = navigation
     .flatMap((group) => group.items)
-    .find((item) =>
-      item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
+    .find(
+      (item) =>
+        location.pathname === item.to ||
+        (item.to !== '/' && location.pathname.startsWith(`${item.to}/`)),
     );
   useEffect(() => {
     setMenuOpen(false);
@@ -339,11 +345,13 @@ function Shell() {
             </strong>
             <small>
               {user.label} <span className="workspace-dot">·</span>{' '}
-              {role === 'cliente'
-                ? data.subscription.active
-                  ? subscriptionPlan.name
-                  : 'Assinatura inativa'
-                : 'Vereda'}
+              {mode === 'neon'
+                ? 'Conta ativa'
+                : role === 'cliente'
+                  ? data.subscription.active
+                    ? subscriptionPlan.name
+                    : 'Assinatura inativa'
+                  : 'Vereda'}
             </small>
           </div>
         </div>
@@ -352,7 +360,13 @@ function Shell() {
             <div className="nav-group" key={group.section}>
               <span className="nav-label">{group.section}</span>
               {group.items
-                .filter((item) => !item.roles || item.roles.includes(role))
+                .filter(
+                  (item) =>
+                    (!item.roles || item.roles.includes(role)) &&
+                    (!item.live || mode === 'neon') &&
+                    (mode !== 'neon' || !['/financeiro', '/planos'].includes(item.to)) &&
+                    !(mode === 'demo' && role === 'admin' && item.to === '/especialistas'),
+                )
                 .map((item) => (
                   <NavLink
                     end={item.to === '/'}
@@ -508,8 +522,7 @@ function Shell() {
         </div>
         {mode === 'neon' && (
           <div className="live-workspace-note">
-            Seus dados são privados e ficam salvos na sua conta. Contratações e pagamentos ainda são
-            simulados nesta versão.
+            Acompanhe solicitações, converse com a equipe e compartilhe documentos com sua empresa.
           </div>
         )}
         {mode === 'neon' && ['error', 'conflict'].includes(saveStatus) && (
@@ -555,12 +568,23 @@ function Shell() {
             />
             <Route path="/solicitacoes/:id" element={<RequestDetail />} />
             <Route path="/documentos" element={<Documents />} />
-            <Route path="/financeiro" element={<Finance />} />
+            <Route
+              path="/financeiro"
+              element={mode === 'neon' ? <Navigate to="/" replace /> : <Finance />}
+            />
+            <Route
+              path="/acessos"
+              element={
+                <RoleGuard roles={['admin']}>
+                  {mode === 'neon' ? <Access /> : <Navigate to="/" replace />}
+                </RoleGuard>
+              }
+            />
             <Route
               path="/planos"
               element={
                 <RoleGuard roles={['cliente']}>
-                  <Plans />
+                  {mode === 'neon' ? <Navigate to="/" replace /> : <Plans />}
                 </RoleGuard>
               }
             />
@@ -599,7 +623,7 @@ function Shell() {
             <Route
               path="/especialistas"
               element={
-                <RoleGuard roles={['cliente']}>
+                <RoleGuard roles={mode === 'neon' ? ['cliente', 'admin'] : ['cliente']}>
                   <Specialists />
                 </RoleGuard>
               }
@@ -609,6 +633,14 @@ function Shell() {
               element={
                 <RoleGuard roles={['admin']}>
                   <Prospecting />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/prospeccao-obras"
+              element={
+                <RoleGuard roles={['admin']}>
+                  <WorkProspecting />
                 </RoleGuard>
               }
             />
@@ -727,14 +759,12 @@ export default function App() {
   return (
     <>
       <Routes>
+        <Route path="/convite/:token" element={<Invitation />} />
         <Route
           path="/login"
           element={role ? <Navigate to="/" replace /> : mode === 'neon' ? <LiveLogin /> : <Login />}
         />
-        <Route
-          path="/auth/reset-password"
-          element={mode === 'neon' ? <LiveLogin /> : <Navigate to="/login" replace />}
-        />
+        <Route path="/auth/reset-password" element={<Navigate to="/login" replace />} />
         <Route path="*" element={role ? <Shell /> : <Navigate to="/login" replace />} />
       </Routes>
       <Toast />

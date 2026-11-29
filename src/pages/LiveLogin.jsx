@@ -137,7 +137,7 @@ export default function LiveLogin() {
           >
             {view === 'login' ? 'Criar uma conta' : 'Voltar para entrar'}
           </button>
-          {view === 'login' && (
+          {false && view === 'login' && (
             <button type="button" className="text-link" onClick={() => change('forgot')}>
               Esqueci minha senha
             </button>

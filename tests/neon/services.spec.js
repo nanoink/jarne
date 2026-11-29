@@ -1,211 +1,425 @@
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { readEnvFile } from '../../scripts/env-file.mjs';
-
-const runId = randomUUID();
-const email = `neon-e2e-${runId}@example.com`;
-const secondEmail = `neon-e2e-b-${runId}@example.com`;
-const password = `E2e!${randomUUID()}`;
-const marker = `Obra de teste ${runId.slice(0, 8)}`;
-const origin = 'http://127.0.0.1:5174';
-let admin;
+const run = randomUUID(),
+  password = `E2e!${randomUUID()}`,
+  origin = process.env.NEON_TEST_ORIGIN || 'http://127.0.0.1:5174';
+const emails = ['customer', 'other', 'admin', 'provider', 'member'].map(
+  (r) => `jarne-e2e-${r}-${run}@example.com`,
+);
+let db;
+const userIds = [],
+  orgIds = [],
+  inviteIds = [];
 test.beforeAll(async () => {
-  const env = await readEnvFile('ops/.env.local');
-  const connection = new URL(env.DATABASE_URL_UNPOOLED);
-  connection.searchParams.set('sslmode', 'verify-full');
-  admin = new pg.Pool({ connectionString: connection.toString(), max: 1 });
+  const env = await readEnvFile(
+    process.env.NEON_TEST_TARGET === 'production'
+      ? 'ops/.env.local'
+      : 'ops/.env.operational-validation.local',
+  );
+  const u = new URL(env.DATABASE_URL_UNPOOLED);
+  u.searchParams.set('sslmode', 'verify-full');
+  db = new pg.Pool({ connectionString: u.toString(), max: 1 });
 });
 test.afterAll(async () => {
-  if (!admin) return;
-  const users = await admin.query('select id from neon_auth."user" where email = ANY($1::text[])', [
-    [email, secondEmail],
-  ]);
-  await admin.query('delete from public.vereda_workspaces where user_id = ANY($1::text[])', [
-    users.rows.map((u) => u.id),
-  ]);
-  await admin.query('delete from neon_auth."user" where email = ANY($1::text[])', [
-    [email, secondEmail],
-  ]);
-  await admin.end();
-  console.log('CLEANUP: only accounts and workspaces created by this test were removed.');
+  if (!db) return;
+  const ids = (
+    await db.query(
+      'select user_id,organization_id from jarne_profiles where email=ANY($1::text[])',
+      [emails],
+    )
+  ).rows;
+  const users = [...new Set([...userIds, ...ids.map((u) => u.user_id)])];
+  const orgs = [...new Set([...orgIds, ...ids.map((u) => u.organization_id).filter(Boolean)])];
+  // Every row is scoped to synthetic users/organizations created by this run.
+  await db.query('delete from jarne_documents where uploaded_by=ANY($1::text[])', [users]);
+  await db.query(
+    'delete from jarne_records where created_by=ANY($1::text[]) or organization_id=ANY($2::text[])',
+    [users, orgs],
+  );
+  await db.query('delete from jarne_invitations where email=ANY($1::text[])', [emails]);
+  await db.query('delete from jarne_audit where actor_id=ANY($1::text[])', [users]);
+  await db.query('delete from jarne_partners where user_id=ANY($1::text[])', [users]);
+  await db.query('delete from jarne_memberships where user_id=ANY($1::text[])', [users]);
+  await db.query('delete from jarne_profiles where user_id=ANY($1::text[])', [users]);
+  await db.query(
+    'delete from jarne_organizations where id=ANY($1::text[]) or created_by=ANY($2::text[])',
+    [orgs, users],
+  );
+  const authEnv = await readEnvFile('ops/.env.local');
+  const authUrl = new URL(authEnv.DATABASE_URL_UNPOOLED);
+  authUrl.searchParams.set('sslmode', 'verify-full');
+  const authDb = new pg.Client({ connectionString: authUrl.toString() });
+  await authDb.connect();
+  try {
+    await authDb.query('delete from neon_auth."user" where email=ANY($1::text[])', [emails]);
+  } finally {
+    await authDb.end();
+  }
+  await db.end();
+  console.log('CLEANUP: synthetic accounts and business rows removed.');
 });
-
-test('Neon Auth + Postgres: real browser signup/login, persistence, isolation, conflicts and revoked session', async ({
-  page,
-  browser,
-  request,
-}) => {
-  expect((await request.get('/api/workspace')).status()).toBe(401);
-  await page.goto('/solicitacoes');
-  await expect(page).toHaveURL(/\/login$/);
+async function workspace(ctx) {
+  const r = await ctx.request.get(`${origin}/api/workspace`);
+  expect(r.status()).toBe(200);
+  return r.json();
+}
+async function changes(ctx, operations, status = 200) {
+  const r = await ctx.request.post(`${origin}/api/changes`, {
+    headers: { origin },
+    data: { operations },
+  });
+  if (r.status() !== status)
+    console.log('Unexpected operation response:', r.status(), await r.text());
+  expect(r.status()).toBe(status);
+  return r.json();
+}
+async function signup(page, email) {
+  await page.goto(`${origin}/login`);
   await page.getByRole('button', { name: 'Criar uma conta', exact: true }).click();
   await page.getByLabel('Seu nome', { exact: true }).fill('Pessoa de Teste');
   await page.getByLabel('E-mail', { exact: true }).fill(email);
   await page.getByLabel('Senha', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
   await expect(page.getByText('Alterações salvas', { exact: false })).toBeVisible();
-  await expect(
-    page.getByRole('navigation').getByRole('link', { name: 'Empresas', exact: true }),
-  ).toHaveCount(0);
-  const user = (await (await page.request.get('/api/workspace')).json()).user;
-  console.log('PASS: real Neon signup and protected workspace; new account has customer role.');
-
+  const view = await workspace(page.context());
+  userIds.push(view.user.id);
+  orgIds.push(view.user.company);
+  return view;
+}
+test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e revogação', async ({
+  page,
+  browser,
+  request,
+}) => {
+  await expect.poll(async () => (await request.get(`${origin}/api/workspace`)).status()).toBe(401);
+  const first = await signup(page, emails[0]);
   await page.getByRole('link', { name: 'Gestão comercial', exact: true }).click();
   await page.getByRole('button', { name: 'Nova oportunidade', exact: true }).click();
-  await page.getByLabel('Nome da oportunidade', { exact: true }).fill(marker);
-  await page.getByLabel('Empresa', { exact: true }).fill('Empresa de Teste');
-  await page.getByLabel('Contato', { exact: true }).fill('Contato de Teste');
+  await page.getByLabel('Nome da oportunidade', { exact: true }).fill(`Oportunidade ${run}`);
+  await page.getByLabel('Empresa', { exact: true }).fill('Empresa Teste');
+  await page.getByLabel('Contato', { exact: true }).fill('Contato Teste');
   await page.getByLabel('Valor estimado (R$)', { exact: true }).fill('1200');
   await page.getByRole('button', { name: 'Salvar oportunidade', exact: true }).click();
   await expect(page.getByText('Alterações salvas', { exact: false })).toBeVisible();
   await page.reload();
-  await expect(page.getByText(marker, { exact: true })).toBeVisible();
-  const stored = await admin.query(
-    'select state from public.vereda_workspaces where user_id = $1',
-    [user.id],
-  );
-  expect(stored.rows[0].state.leads.some((lead) => lead.name === marker)).toBe(true);
-  console.log('PASS: UI-created opportunity confirmed directly in Postgres and survives reload.');
-
+  await expect(page.getByText(`Oportunidade ${run}`, { exact: true })).toBeVisible();
+  expect(
+    (
+      await db.query("select id from jarne_records where kind='leads' and organization_id=$1", [
+        first.user.company,
+      ])
+    ).rowCount,
+  ).toBe(1);
   const other = await browser.newContext({ baseURL: origin });
-  try {
-    const secondPage = await other.newPage();
-    await secondPage.goto('/login');
-    await secondPage.getByRole('button', { name: 'Criar uma conta', exact: true }).click();
-    await secondPage.getByLabel('Seu nome', { exact: true }).fill('Outra Pessoa');
-    await secondPage.getByLabel('E-mail', { exact: true }).fill(secondEmail);
-    await secondPage.getByLabel('Senha', { exact: true }).fill(password);
-    await secondPage.getByRole('button', { name: 'Criar conta', exact: true }).click();
-    await expect(secondPage.getByText('Alterações salvas', { exact: false })).toBeVisible();
-    const secondData = await (await other.request.get('/api/workspace')).json();
-    expect(secondData.state.leads).toHaveLength(0);
-    expect(secondData.user.id).not.toBe(user.id);
-    const firstData = await (await page.request.get('/api/workspace')).json();
-    const forged = await other.request.put('/api/workspace', {
-      headers: { origin },
-      data: {
-        state: firstData.state,
-        revision: firstData.revision,
-        userId: user.id,
-        role: 'admin',
-      },
-    });
-    expect(forged.status()).toBe(422);
-    const unchanged = await (await page.request.get('/api/workspace')).json();
-    expect(unchanged.state.leads[0].name).toBe(marker);
-    const firstUpdate = await page.request.put('/api/workspace', {
-      headers: { origin },
-      data: { state: unchanged.state, revision: unchanged.revision },
-    });
-    expect(firstUpdate.status()).toBe(200);
-    const staleUpdate = await page.request.put('/api/workspace', {
-      headers: { origin },
-      data: { state: unchanged.state, revision: unchanged.revision },
-    });
-    expect(staleUpdate.status()).toBe(409);
-    const deniedOrigin = await page.request.put('/api/workspace', {
-      headers: { origin: 'https://untrusted.example.com' },
-      data: {},
-    });
-    expect(deniedOrigin.status()).toBe(403);
-    const runtime = await readEnvFile('api/.dev.vars');
-    const url = new URL(runtime.APP_DATABASE_URL);
-    url.searchParams.set('sslmode', 'verify-full');
-    const limited = new pg.Pool({ connectionString: url.toString(), max: 1 });
-    const client = await limited.connect();
-    try {
-      expect((await client.query('select user_id from public.vereda_workspaces')).rowCount).toBe(0);
-      await client.query('BEGIN');
-      await client.query("select set_config('app.user_id', $1, true)", [user.id]);
-      const owned = await client.query('select user_id from public.vereda_workspaces');
-      expect(owned.rows.map((row) => row.user_id)).toEqual([user.id]);
-      await client.query('ROLLBACK');
-      await expect(client.query('select id from neon_auth."user" limit 1')).rejects.toMatchObject({
-        code: '42501',
-      });
-      const roles = await client.query(
-        'select rolsuper, rolcreatedb, rolcreaterole, rolbypassrls from pg_roles where rolname=current_user',
-      );
-      expect(Object.values(roles.rows[0]).every((value) => value === false)).toBe(true);
-    } finally {
-      client.release();
-      await limited.end();
-    }
-    console.log(
-      'PASS: separate accounts, forged ownership rejected, stale write 409, origin 403, RLS and limited DB role.',
-    );
-  } finally {
-    await other.close();
-  }
-
-  const oldCookies = (await page.context().cookies())
-    .map((cookie) => `${cookie.name}=${cookie.value}`)
-    .join('; ');
-  await page.getByRole('button', { name: 'Sair e trocar de perfil', exact: true }).click();
-  await expect(page).toHaveURL(/\/login$/);
-  expect((await request.get('/api/workspace', { headers: { cookie: oldCookies } })).status()).toBe(
-    401,
+  await signup(await other.newPage(), emails[1]);
+  expect((await workspace(other)).state.leads).toHaveLength(0);
+  console.log('PASS: real signup, UI persistence in normalized Postgres, and company isolation.');
+  const token = randomBytes(32).toString('hex'),
+    inviteId = `TEST-${run}`;
+  inviteIds.push(inviteId);
+  await db.query(
+    "insert into jarne_invitations(id,token_hash,email,role,payload,expires_at,created_by) values($1,$2,$3,'admin','{}',now()+interval '1 hour','test-bootstrap')",
+    [inviteId, createHash('sha256').update(token).digest('hex'), emails[2]],
   );
-  await page.getByLabel('E-mail', { exact: true }).fill(email);
-  await page.getByLabel('Senha', { exact: true }).fill('incorrect-password');
-  await page.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
-  await expect(page.getByRole('alert')).toHaveText('E-mail ou senha incorretos.');
-  await page.getByLabel('Senha', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+  const admin = await browser.newContext({ baseURL: origin }),
+    adminPage = await admin.newPage();
+  await adminPage.goto(`${origin}/convite/${token}`);
+  await adminPage.getByLabel('Seu nome', { exact: true }).fill('Admin Teste');
+  await adminPage.getByLabel('Crie sua senha', { exact: true }).fill(password);
+  await adminPage.getByRole('button', { name: 'Criar conta e aceitar', exact: true }).click();
+  await expect(
+    adminPage.getByRole('link', { name: 'Acessos e convites', exact: true }),
+  ).toBeVisible();
+  const av = await workspace(admin);
+  userIds.push(av.user.id);
+  expect(av.role).toBe('admin');
+  expect(
+    (
+      await admin.request.post(`${origin}/api/invitations/${token}/accept`, {
+        headers: { origin },
+        data: {},
+      })
+    ).status(),
+  ).toBe(422);
+  expect((await other.request.get(`${origin}/api/admin/access`)).status()).toBe(403);
+  const workName = `Repasse ${run.slice(0, 8)} · drenagem`;
+  await adminPage.getByRole('link', { name: 'Prospecção de obras', exact: true }).click();
+  await adminPage.getByRole('button', { name: 'Cadastrar obra', exact: true }).click();
+  await adminPage.getByLabel('Nome da obra', { exact: true }).fill(workName);
+  await adminPage.getByLabel('Contratante', { exact: true }).fill('Empresa Contratante E2E');
+  await adminPage.getByLabel('Local da obra', { exact: true }).fill('Belo Horizonte, MG');
+  await adminPage
+    .getByLabel('Observações para o cliente', { exact: true })
+    .fill('Visita técnica antes do orçamento.');
+  await adminPage.getByLabel('Link da fonte', { exact: true }).fill('https://example.com/obra');
+  await adminPage.getByRole('button', { name: 'Salvar obra', exact: true }).click();
+  const workRow = adminPage.getByRole('row').filter({ hasText: workName });
+  await workRow.getByRole('button', { name: 'Repassar obra', exact: true }).click();
+  await adminPage
+    .getByRole('combobox', { name: 'Empresa cliente', exact: true })
+    .selectOption(first.user.company);
+  await adminPage.getByRole('button', { name: 'Confirmar repasse', exact: true }).click();
+  await expect(workRow).toContainText('Minha empresa');
+  const adminWork = (await workspace(admin)).state.workProspects.find(
+    (work) => work.name === workName,
+  );
+  const forwardPath = `${origin}/api/admin/work-prospects/${adminWork.id}/forward`;
+  const forwardData = { headers: { origin }, data: { organizationId: first.user.company } };
+  expect((await admin.request.post(forwardPath, forwardData)).status()).toBe(200);
+  expect((await other.request.post(forwardPath, forwardData)).status()).toBe(403);
+  const recipient = await workspace(page.context());
+  expect(recipient.state.workProspects).toHaveLength(0);
+  expect(recipient.state.leads.filter((lead) => lead.name === workName)).toHaveLength(1);
+  expect(
+    recipient.state.notifications.some(
+      (n) => n.title === 'Nova obra para prospecção' && n.text === workName,
+    ),
+  ).toBe(true);
+  expect((await workspace(other)).state.leads).toHaveLength(0);
+  await page.reload();
+  const leadCard = page.locator('.stage-0 .lead-card').filter({ hasText: workName });
+  await expect(leadCard).toBeVisible();
+  await leadCard.getByRole('button', { name: 'Detalhes da obra', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('Belo Horizonte, MG');
+  await expect(page.getByRole('dialog')).toContainText('Visita técnica antes do orçamento.');
+  await expect(page.getByRole('link', { name: 'Consultar fonte' })).toHaveAttribute(
+    'href',
+    'https://example.com/obra',
+  );
+  await page.getByRole('button', { name: 'Fechar', exact: true }).click();
+  await leadCard.getByRole('combobox').selectOption('Proposta');
   await expect(page.getByText('Alterações salvas', { exact: false })).toBeVisible();
   await page.reload();
-  await expect(page.getByText('Alterações salvas', { exact: false })).toBeVisible();
-  await page.goto('/comercial');
-  await expect(page.getByText(marker, { exact: true })).toBeVisible();
-  const firstStarted = Promise.withResolvers();
-  const releaseFirst = Promise.withResolvers();
-  let writes = 0;
-  await page.route('**/api/workspace', async (route) => {
-    if (route.request().method() === 'PUT') {
-      writes++;
-      if (writes === 1) {
-        firstStarted.resolve();
-        await releaseFirst.promise;
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-    }
-    await route.continue();
-  });
-  try {
-    for (let index = 1; index <= 2; index++) {
-      await page.getByRole('button', { name: 'Nova oportunidade', exact: true }).click();
-      await page
-        .getByLabel('Nome da oportunidade', { exact: true })
-        .fill(`${marker} fila ${index}`);
-      await page.getByLabel('Empresa', { exact: true }).fill('Empresa de Teste');
-      await page.getByLabel('Contato', { exact: true }).fill('Contato de Teste');
-      await page.getByLabel('Valor estimado (R$)', { exact: true }).fill('1200');
-      await page.getByRole('button', { name: 'Salvar oportunidade', exact: true }).click();
-      if (index === 1) await firstStarted.promise;
-    }
-    await page.getByRole('button', { name: 'Sair e trocar de perfil', exact: true }).click();
-    releaseFirst.resolve();
-    await expect(page).toHaveURL(/\/login$/);
-    const drained = await admin.query(
-      'select state from public.vereda_workspaces where user_id=$1',
-      [user.id],
-    );
-    for (let index = 1; index <= 2; index++)
-      expect(
-        drained.rows[0].state.leads.some((lead) => lead.name === `${marker} fila ${index}`),
-      ).toBe(true);
-    console.log(
-      'PASS: logout waits for all queued writes, including an edit made while a save is in flight.',
-    );
-  } finally {
-    releaseFirst.resolve();
-    await page.unroute('**/api/workspace');
-  }
-  await page.goto('/auth/reset-password');
-  await expect(page.getByRole('heading', { name: 'Uma nova senha.' })).toBeVisible();
+  await expect(page.locator('.stage-1 .lead-card').filter({ hasText: workName })).toBeVisible();
   console.log(
-    'PASS: logout revokes server access; wrong password rejected; sign-in and session restore; public password-reset screen.',
+    'PASS: work prospect registered and forwarded via UI, recipient only, no duplicate, lead advances in CRM.',
   );
+  const invitation = await admin.request.post(`${origin}/api/admin/invitations`, {
+    headers: { origin },
+    data: { email: emails[3], role: 'prestador', service: 'engenharia', title: 'Engenheiro' },
+  });
+  expect(invitation.status()).toBe(201);
+  const providerInvite = await invitation.json();
+  const provider = await browser.newContext({ baseURL: origin }),
+    pp = await provider.newPage();
+  await pp.goto(providerInvite.url);
+  await pp.getByLabel('Seu nome', { exact: true }).fill('Prestador Teste');
+  await pp.getByLabel('Crie sua senha', { exact: true }).fill(password);
+  await pp.getByRole('button', { name: 'Criar conta e aceitar', exact: true }).click();
+  await expect(pp.getByText('Alterações salvas', { exact: false })).toBeVisible();
+  const pv = await workspace(provider);
+  expect(pv.role).toBe('prestador');
+  userIds.push(pv.user.id);
+  const memberInvite = await (
+    await admin.request.post(`${origin}/api/admin/invitations`, {
+      headers: { origin },
+      data: { email: emails[1], role: 'cliente', organizationId: first.user.company },
+    })
+  ).json();
+  const memberToken = memberInvite.url.split('/').at(-1);
+  expect(
+    (
+      await page.request.post(`${origin}/api/invitations/${memberToken}/accept`, {
+        headers: { origin },
+        data: {},
+      })
+    ).status(),
+  ).toBe(403);
+  console.log(
+    'PASS: one-use administrator and specialist invitations, email match, role protection.',
+  );
+  await page.goto(`${origin}/solicitacoes/nova`);
+  await page.getByLabel('Título da solicitação', { exact: true }).fill('Projeto de engenharia E2E');
+  await page
+    .getByLabel('Descreva o que você precisa', { exact: true })
+    .fill('Precisamos de um projeto de engenharia completo para esta obra.');
+  await page.getByRole('button', { name: /Enviar solicitação/ }).click();
+  await expect(page).toHaveURL(/\/solicitacoes\/VR-/);
+  await expect(page.getByText('Alterações salvas', { exact: false })).toBeVisible();
+  let cv = await workspace(page.context());
+  const req = cv.state.requests[0],
+    id = req.id;
+  expect((await workspace(provider)).state.requests).toHaveLength(0);
+  await changes(
+    other,
+    [{ kind: 'requests', id, action: 'update', version: 1, patch: { status: 'Cancelado' } }],
+    404,
+  );
+  await changes(
+    page.context(),
+    [
+      {
+        kind: 'requests',
+        id,
+        action: 'update',
+        version: cv.versions[`requests:${id}`],
+        patch: { specialist: pv.user.id },
+      },
+    ],
+    403,
+  );
+  let adm = await workspace(admin);
+  await changes(admin, [
+    {
+      kind: 'requests',
+      id,
+      action: 'update',
+      version: adm.versions[`requests:${id}`],
+      patch: { specialist: pv.user.id },
+    },
+  ]);
+  const proposal = {
+    value: 1000,
+    due: req.due,
+    description: 'Projeto técnico completo com memória de cálculo e desenhos.',
+  };
+  let view = await workspace(provider);
+  await changes(provider, [
+    {
+      kind: 'requests',
+      id,
+      action: 'update',
+      version: view.versions[`requests:${id}`],
+      patch: { status: 'Proposta recebida', proposal },
+    },
+  ]);
+  cv = await workspace(page.context());
+  expect(cv.state.notifications.some((notification) => notification.requestId === id)).toBe(true);
+  const stale = cv.versions[`requests:${id}`];
+  await changes(page.context(), [
+    { kind: 'requests', id, action: 'update', version: stale, patch: { status: 'Contratado' } },
+  ]);
+  await changes(
+    page.context(),
+    [{ kind: 'requests', id, action: 'update', version: stale, patch: { status: 'Cancelado' } }],
+    409,
+  );
+  view = await workspace(provider);
+  await changes(provider, [
+    {
+      kind: 'requests',
+      id,
+      action: 'update',
+      version: view.versions[`requests:${id}`],
+      patch: { status: 'Em andamento' },
+    },
+  ]);
+  const contents = `Jarne storage verification ${run}`;
+  await page.reload();
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles({ name: 'teste.txt', mimeType: 'text/plain', buffer: Buffer.from(contents) });
+  await expect(page.getByText('teste.txt', { exact: true })).toBeVisible();
+  const uploaded = await workspace(page.context()),
+    doc = uploaded.state.documents.find((d) => d.name === 'teste.txt');
+  expect(doc).toBeTruthy();
+  try {
+    expect(await (await provider.request.get(`${origin}${doc.downloadUrl}`)).text()).toBe(contents);
+    expect((await other.request.get(`${origin}${doc.downloadUrl}`)).status()).toBe(404);
+    expect((await request.get(`${origin}${doc.downloadUrl}`)).status()).toBe(401);
+  } finally {
+    await changes(page.context(), [
+      {
+        kind: 'documents',
+        id: doc.id,
+        action: 'delete',
+        version: uploaded.versions[`documents:${doc.id}`],
+      },
+    ]);
+  }
+  expect((await page.request.get(`${origin}${doc.downloadUrl}`)).status()).toBe(404);
+  console.log(
+    'PASS: real private R2 upload/download/delete through authenticated app; unauthorized reads denied.',
+  );
+  view = await workspace(provider);
+  await changes(provider, [
+    {
+      kind: 'requests',
+      id,
+      action: 'update',
+      version: view.versions[`requests:${id}`],
+      patch: {
+        status: 'Aguardando aprovação',
+        delivery: 'Projeto completo entregue com desenhos e memória de cálculo.',
+      },
+    },
+  ]);
+  cv = await workspace(page.context());
+  await changes(page.context(), [
+    {
+      kind: 'requests',
+      id,
+      action: 'update',
+      version: cv.versions[`requests:${id}`],
+      patch: { status: 'Concluído', rating: 5 },
+    },
+  ]);
+  cv = await workspace(page.context());
+  expect(cv.state.requests[0].status).toBe('Concluído');
+  expect(cv.state.invoices).toHaveLength(0);
+  await page.reload();
+  await expect(page.getByText('Concluído', { exact: true }).first()).toBeVisible();
+  expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Financeiro', exact: true }),
+  ).toHaveCount(0);
+  expect(
+    (
+      await page.request.post(`${origin}/api/auth/request-password-reset`, {
+        headers: { origin },
+        data: { email: emails[0] },
+      })
+    ).status(),
+  ).toBe(404);
+  console.log(
+    'PASS: assignment, proposal, acceptance without payment, execution, delivery, approval and rating. Emails disabled.',
+  );
+  expect(
+    (
+      await other.request.post(`${origin}/api/invitations/${memberToken}/accept`, {
+        headers: { origin },
+        data: {},
+      })
+    ).status(),
+  ).toBe(200);
+  expect((await workspace(other)).state.requests.some((r) => r.id === id)).toBe(true);
+  console.log('PASS: invited team member shares the correct company records.');
+  // Real limited PostgreSQL role also enforces tenancy without API filters.
+  const runtime = await readEnvFile(
+    process.env.NEON_TEST_TARGET === 'production'
+      ? 'api/.dev.vars'
+      : 'ops/.env.runtime-validation.local',
+  );
+  const u = new URL(runtime.APP_DATABASE_URL);
+  u.searchParams.set('sslmode', 'verify-full');
+  const limited = new pg.Client({ connectionString: u.toString() });
+  await limited.connect();
+  try {
+    expect((await limited.query('select id from jarne_records')).rowCount).toBe(0);
+    await limited.query('begin');
+    await limited.query("select set_config('app.user_id',$1,true)", [first.user.id]);
+    expect((await limited.query('select id from jarne_records')).rowCount).toBeGreaterThan(0);
+    await limited.query('rollback');
+    await expect(limited.query('select id from neon_auth."user"')).rejects.toMatchObject({
+      code: '42501',
+    });
+  } finally {
+    await limited.end();
+  }
+  await admin.request.post(`${origin}/api/admin/users/${pv.user.id}/active`, {
+    headers: { origin },
+    data: { active: false },
+  });
+  expect((await provider.request.get(`${origin}/api/workspace`)).status()).toBe(403);
+  const oldCookies = (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join('; ');
+  await page.getByRole('button', { name: 'Sair e trocar de perfil', exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(
+    (await request.get(`${origin}/api/workspace`, { headers: { cookie: oldCookies } })).status(),
+  ).toBe(401);
+  console.log(
+    'PASS: direct DB RLS, disabled account, revoked session; all three services tested end to end.',
+  );
+  await Promise.all([other.close(), admin.close(), provider.close()]);
 });

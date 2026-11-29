@@ -34,7 +34,7 @@ import { Checkout } from './Billing';
 
 export function Catalog() {
   const [params, setParams] = useSearchParams();
-  const { role } = useStore();
+  const { role, mode, data } = useStore();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('Todos os serviços');
   const selected = services.find((s) => s.id === params.get('categoria'));
@@ -69,8 +69,8 @@ export function Catalog() {
           <strong>Você cuida do meio ambiente. A gente cuida dos próximos passos.</strong>
           <p>Negocie com especialistas e use a gestão comercial e de obras sem custo adicional.</p>
         </div>
-        <Link className="text-link" to="/planos">
-          Minha assinatura
+        <Link className="text-link" to={mode === 'neon' ? '/solicitacoes' : '/planos'}>
+          {mode === 'neon' ? 'Meus atendimentos' : 'Minha assinatura'}
           <Icon name="ArrowUpRight" size={17} />
         </Link>
       </div>
@@ -187,11 +187,21 @@ export function Catalog() {
               </div>
               <div className="specialist-inline">
                 <span className={`avatar tone-${selected.color}`}>
-                  {specialists.find((p) => p.id === selected.specialist)?.initials}
+                  {
+                    (mode === 'neon' ? data.specialists : specialists).find((p) =>
+                      mode === 'neon' ? p.service === selected.id : p.id === selected.specialist,
+                    )?.initials
+                  }
                 </span>
                 <div>
-                  <strong>{specialists.find((p) => p.id === selected.specialist)?.name}</strong>
-                  <small>Especialista Vereda · ★ 4,9</small>
+                  <strong>
+                    {mode === 'neon'
+                      ? 'Equipe de especialistas'
+                      : specialists.find((p) => p.id === selected.specialist)?.name}
+                  </strong>
+                  <small>
+                    {mode === 'neon' ? 'Atribuído após análise' : 'Especialista Vereda · ★ 4,9'}
+                  </small>
                 </div>
               </div>
               <Link
@@ -248,7 +258,7 @@ const extraFields = {
   ],
 };
 export function NewRequest() {
-  const { data, update, notify } = useStore();
+  const { data, update, notify, mode, flush, uploadDocument } = useStore();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [service, setService] = useState(
@@ -262,19 +272,22 @@ export function NewRequest() {
     setBusy(true);
     const form = new FormData(event.currentTarget);
     try {
-      const attachment = file ? await readUpload(file, data.documents) : null;
-      const id = nextId(data.requests, 'VR', 1049);
+      const attachment = file && mode !== 'neon' ? await readUpload(file, data.documents) : null;
+      const id =
+        mode === 'neon'
+          ? `VR-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`
+          : nextId(data.requests, 'VR', 1049);
       const extra = extraFields[service]
         .map((f) => `${f.label}: ${form.get(f.label) || 'Não informado'}`)
         .join('\n');
       const request = {
         id,
-        company: 'c1',
+        company: mode === 'neon' ? data.company.id : 'c1',
         title: form.get('title').trim(),
         service,
         type: form.get('type'),
         status: 'Em análise',
-        specialist: selected.specialist,
+        specialist: mode === 'neon' ? null : selected.specialist,
         priority: form.get('priority'),
         created: dateOffset(),
         due: form.get('due'),
@@ -300,6 +313,22 @@ export function NewRequest() {
             ]
           : current.documents,
       }));
+      if (mode === 'neon') {
+        await flush();
+        if (file) {
+          try {
+            const doc = await uploadDocument(file, id, selected.name);
+            update((current) => ({ ...current, documents: [doc, ...current.documents] }));
+          } catch (error) {
+            notify(
+              `Solicitação criada. O anexo não foi enviado: ${error.message} Tente anexá-lo no atendimento.`,
+              'error',
+            );
+            navigate(`/solicitacoes/${id}`);
+            return;
+          }
+        }
+      }
       notify('Solicitação enviada! O especialista já pode preparar sua proposta.');
       navigate(`/solicitacoes/${id}`);
     } catch (error) {
@@ -630,7 +659,8 @@ export function Requests() {
 
 export function RequestDetail() {
   const { id } = useParams();
-  const { data, update, visibleRequests, role, user, notify, patchRequest } = useStore();
+  const { data, update, visibleRequests, role, user, notify, patchRequest, mode, uploadDocument } =
+    useStore();
   const request = visibleRequests.find((r) => r.id === id);
   const [modal, setModal] = useState(null);
   const [message, setMessage] = useState('');
@@ -648,12 +678,17 @@ export function RequestDetail() {
       </Empty>
     );
   const service = services.find((s) => s.id === request.service);
-  const specialist = specialists.find((p) => p.id === request.specialist);
+  const specialist = (mode === 'neon' ? data.specialists : specialists).find(
+    (p) => p.id === request.specialist,
+  );
   const documents = data.documents.filter((d) => d.request === id);
   const invoice = data.invoices.find((i) => i.request === id && i.status !== 'Cancelado');
   const isStaff = ['admin', 'prestador'].includes(role);
   function transition(status, patch, text) {
-    if (!canTransition(request.status, status)) {
+    if (
+      !(mode === 'neon' && request.status === 'Proposta recebida' && status === 'Contratado') &&
+      !canTransition(request.status, status)
+    ) {
       notify('Esta ação não está disponível na etapa atual.', 'error');
       return;
     }
@@ -663,6 +698,12 @@ export function RequestDetail() {
   }
   function acceptProposal() {
     if (request.status !== 'Proposta recebida') return;
+    if (mode === 'neon') {
+      patchRequest(id, { status: 'Contratado' });
+      notify('Proposta aceita. O especialista pode iniciar o atendimento.');
+      setModal(null);
+      return;
+    }
     update((current) => approveServiceProposal(current, id, dateOffset()));
     notify(
       isIncludedService(request.service)
@@ -687,7 +728,9 @@ export function RequestDetail() {
       ],
     });
     setMessage('');
-    notify('Mensagem adicionada à conversa de demonstração.');
+    notify(
+      mode === 'neon' ? 'Mensagem enviada.' : 'Mensagem adicionada à conversa de demonstração.',
+    );
   };
   const attach = async (event) => {
     const input = event.target;
@@ -695,7 +738,10 @@ export function RequestDetail() {
     if (!file) return;
     setUploading(true);
     try {
-      const doc = await readUpload(file, data.documents);
+      const doc =
+        mode === 'neon'
+          ? await uploadDocument(file, id, service.name)
+          : await readUpload(file, data.documents);
       update((current) => ({
         ...current,
         documents: [
@@ -805,7 +851,8 @@ export function RequestDetail() {
                 onClick={() =>
                   downloadPDF(
                     `Proposta-${id}`,
-                    `PROPOSTA DEMONSTRATIVA ${id}\n${request.title}\n\n${request.proposal.description}\n\nValor: ${money(request.proposal.value)}\nPrazo: ${fullDate(request.proposal.due)}\nEspecialista: ${specialist?.name}\n\nAceite, assinatura e pagamento são simulados nesta versão.`,
+                    `${mode === 'neon' ? 'PROPOSTA DE ATENDIMENTO' : 'PROPOSTA DEMONSTRATIVA'} ${id}\n${request.title}\n\n${request.proposal.description}\n\nValor: ${money(request.proposal.value)}\nPrazo: ${fullDate(request.proposal.due)}\nEspecialista: ${specialist?.name}\n\n${mode === 'neon' ? 'A aprovação e o acompanhamento são registrados na plataforma. Nenhum pagamento é processado por este documento.' : 'Aceite, assinatura e pagamento são simulados nesta versão.'}`,
+                    mode !== 'neon',
                   )
                 }
               >
@@ -880,7 +927,11 @@ export function RequestDetail() {
           <section className="panel detail-panel">
             <SectionTitle
               title="Conversa com o especialista"
-              subtitle="Mensagens salvas apenas nesta demonstração, sem envio externo."
+              subtitle={
+                mode === 'neon'
+                  ? 'Converse e acompanhe as respostas aqui na plataforma.'
+                  : 'Mensagens salvas apenas nesta demonstração, sem envio externo.'
+              }
             />
             <div className="messages">
               {!request.messages.length && (
@@ -968,8 +1019,31 @@ export function RequestDetail() {
           {isStaff && !isClosed(request.status) && (
             <section className="panel detail-panel staff-actions">
               <h3>Ações do {role === 'admin' ? 'administrador' : 'prestador'}</h3>
+              {mode === 'neon' && role === 'admin' && (
+                <label>
+                  Especialista responsável
+                  <select
+                    aria-label="Especialista responsável"
+                    value={request.specialist || ''}
+                    onChange={(e) => patchRequest(id, { specialist: e.target.value || null })}
+                  >
+                    <option value="">Selecione um especialista</option>
+                    {data.specialists
+                      .filter((p) => p.service === request.service)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
               {request.status === 'Em análise' && (
-                <button className="btn btn-primary btn-full" onClick={() => setModal('proposal')}>
+                <button
+                  disabled={mode === 'neon' && !request.specialist}
+                  className="btn btn-primary btn-full"
+                  onClick={() => setModal('proposal')}
+                >
                   Enviar proposta
                   <Icon name="FilePlus2" size={17} />
                 </button>
@@ -990,12 +1064,7 @@ export function RequestDetail() {
               )}
               {['Proposta recebida', 'Aguardando pagamento', 'Aguardando aprovação'].includes(
                 request.status,
-              ) && (
-                <p className="muted">
-                  Aguardando a próxima ação da empresa. Troque para o perfil Empresa para continuar
-                  o fluxo.
-                </p>
-              )}
+              ) && <p className="muted">Aguardando a próxima ação da empresa.</p>}
             </section>
           )}
           {role === 'cliente' &&
@@ -1037,15 +1106,26 @@ export function RequestDetail() {
               <p>{request.proposal.description}</p>
               <label>
                 Nome do responsável pelo aceite
-                <input required minLength={3} defaultValue={data.company.contact} />
+                <input
+                  required
+                  minLength={2}
+                  readOnly={mode === 'neon'}
+                  defaultValue={mode === 'neon' ? user.name : data.company.contact}
+                />
               </label>
               <label className="checkbox-label">
                 <input type="checkbox" required />
-                Li o escopo e registro o aceite demonstrativo desta proposta.
+                {mode === 'neon'
+                  ? 'Li o escopo e aprovo esta proposta.'
+                  : 'Li o escopo e registro o aceite demonstrativo desta proposta.'}
               </label>
               <div className="info-note">
                 <Icon name="Info" size={18} />
-                <p>O aceite e a assinatura são simulados e não têm validade contratual.</p>
+                <p>
+                  {mode === 'neon'
+                    ? 'O aceite registra a aprovação do atendimento. Nenhum pagamento será processado.'
+                    : 'O aceite e a assinatura são simulados e não têm validade contratual.'}
+                </p>
               </div>
             </div>
             <div className="modal-footer">

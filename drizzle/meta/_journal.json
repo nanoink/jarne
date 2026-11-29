@@ -8,6 +8,34 @@
       "when": 1795917236512,
       "tag": "0000_ancient_goliath",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795965089573,
+      "tag": "0001_next_thaddeus_ross",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795965089574,
+      "tag": "0002_operational_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795965089575,
+      "tag": "0003_invitation_safety",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795965089576,
+      "tag": "0004_work_prospects",
+      "breakpoints": true
     }
   ]
 }

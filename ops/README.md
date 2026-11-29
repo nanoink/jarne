@@ -1,100 +1,78 @@
-# Neon integrado — Jarne / Vereda
+# Operação Jarne / Vereda
 
-Configuração aplicada no projeto **Jarne** (`sparkling-math-01277898`), organização `org-little-queen-10346868`, região São Paulo, branch **production** (`br-green-cloud-b67hsdg1`). Esta é a branch explicitamente solicitada. O aplicativo local usa esse banco; não há troca automática para uma branch de desenvolvimento.
+Aplicativo React/Vite + API Node/Hono para Vercel, Neon Auth, Postgres/Drizzle e R2 privado. “Vereda” continua como marca provisória. **Cobranças e e-mails foram adiados por solicitação do usuário**: não há checkout real, assinatura, repasse, confirmação por e-mail ou recuperação por e-mail no modo operacional. A demonstração conserva seus exemplos isolados em sessionStorage.
 
-O acesso administrativo Cloudflare ja foi criado e validado; o usuario adiou a ativacao do R2. Veja [estado e verificacao do Cloudflare](cloudflare.md). Isso nao altera a arquitetura Node/Vercel atual nem publica recursos automaticamente.
+## Infraestrutura vinculada
 
-## Executar e acessar
+- Neon: projeto `sparkling-math-01277898`, organização `org-little-queen-10346868`, branch production `br-green-cloud-b67hsdg1`, São Paulo.
+- Cloudflare: conta `463d66bccfb4e357de792c0bf8a8e040`, bucket exclusivo `jarne-documentos`. Nenhum recurso SINDBCPA foi alterado. Veja [Cloudflare](cloudflare.md).
+- Vercel: projeto existente `jarne` no escopo `claytons-projects-b5904801`, publicado em `https://jarne.vercel.app`. O domínio está autorizado no Neon Auth. Node 24 e Function em São Paulo (`gru1`); não criar outro projeto duplicado.
+
+## Executar
 
 ```bash
 npm install
-npm run env:setup
-npm run env:ready
 npm run dev
 ```
 
-Abra http://127.0.0.1:5173 e use **Criar uma conta**. Não foi criada uma senha permanente para você. As contas geradas pelos testes foram removidas. **Explorar demonstração** abre os três perfis fictícios, com dados temporários separados dos dados reais. Para uma instalação somente demonstrativa, use `VITE_DATA_MODE=demo`.
+Abra http://127.0.0.1:5173. `npm run preview` fornece apenas os arquivos estáticos; o modo operacional precisa da API. `VITE_DATA_MODE=demo` abre a demonstração sem serviços externos; `neon` usa o backend real.
 
-`npm run dev` inicia Vite e API Node. `npm run preview` serve somente os arquivos estáticos e não fornece API; use o servidor de desenvolvimento ou as Functions na Vercel para testar contas reais.
+## Dados e acesso
 
-## O que está conectado
+`jarne_organizations`, `jarne_profiles` e `jarne_memberships` separam empresas, identidades e membros. `jarne_partners` contém os especialistas. `jarne_records` mantém um registro por solicitação, obra, oportunidade, prospecto, atendimento ou notificação, com vínculos relacionais de empresa e responsável. Campos próprios de cada formulário ficam em JSONB; mensagens e histórico permanecem dentro de sua solicitação. `jarne_documents` guarda metadados do R2; `jarne_invitations` guarda somente hashes de tokens; `jarne_audit` registra alterações. A tabela antiga `vereda_workspaces` foi preservada, sem registros reais antes da migração.
 
-- Neon Auth gerenciado, com `@neon/auth` no React e toolkit oficial `@neon/auth/server` no proxy `/api/auth`. Cookies HttpOnly na mesma origem. Não há senha real nem token de sessão em sessionStorage/localStorage.
-- API Hono/JavaScript em Node, com entrada para Vercel em `api/index.js`. O backend valida a sessão diretamente no Auth em cada acesso aos dados, incluindo revogação após logout. Origens explícitas e JSON são exigidos nas escritas.
-- Postgres com Drizzle e `pg`, conexão pooled TLS para runtime e conexão direta para migrations. Pool reutilizado e `attachDatabasePool` na Vercel. A URL administrativa não é usada pelo aplicativo.
-- Tabela `vereda_workspaces`, indexada pela identidade autenticada, com RLS, revisão para concorrência e papel `vereda_runtime` sem administração do banco ou acesso às tabelas de autenticação.
-- Um espaço privado por conta, inicialmente vazio. Empresa, solicitações, mensagens, documentos, obras, CRM e atendimentos são persistidos como um agregado JSONB versionado. O servidor define o proprietário e o perfil de empresa; o navegador não escolhe uma identidade ou perfil privilegiado.
+As políticas RLS e FORCE RLS protegem cada registro. O papel `vereda_runtime` não administra o banco nem acessa as tabelas de Auth. O servidor valida a sessão no Neon em cada requisição e aplica as regras de perfil; o navegador não escolhe seu próprio perfil. Convites de administrador ou prestador exigem token de uso único e e-mail correspondente à sessão. A identidade por e-mail ainda não é verificada por mensagem; o link deve ser entregue diretamente à pessoa pretendida.
 
-Essa é a primeira etapa de persistência, não o modelo relacional completo da plataforma. Empresas com vários membros, convites, compartilhamento com prestadores, administração real, normalização das entidades, auditoria e faturamento autoritativo continuam para a próxima etapa. Os IDs como `c1` são referências internas do agregado de cada conta, não IDs de autorização entre contas.
+O navegador envia operações por entidade com revisão otimista. Conflitos retornam 409, mantendo um aviso visível até recarregar. Atualizações são serializadas; sair aguarda a fila de gravação. A consulta periódica a cada 15 segundos atualiza o atendimento entre perfis. Há limites por consulta nesta primeira versão: 1.000 empresas/especialistas, 5.000 registros e 2.000 documentos visíveis. Para volumes maiores, implementar paginação no servidor.
 
-As contratações, faturas e pagamentos continuam **simulados**, inclusive nas contas reais. Assinar pelo checkout da interface não cobra dinheiro nem cria uma assinatura externa. Cadastros reais começam sem assinatura ativa. Os perfis administrativo e prestador da demonstração não autenticam na API real.
+Documentos: até 1 MB por arquivo; PDF, PNG/JPEG, Office, CSV e TXT. A API valida formato e autorização; objetos ficam sob `organizations/<empresa>/<documento>`. O download passa pela sessão e RLS, sem links públicos. A exclusão é lógica no Postgres e física no R2. Falhas de exclusão podem ser repetidas com `npm run documents:cleanup`.
 
-## Arquivos e credenciais
+## Credenciais
 
-Todos os arquivos com valores reais são ignorados pelo Git. Não cole seus conteúdos no chat.
+Todos os arquivos com valores reais são ignorados pelo Git:
 
-| Arquivo          | Uso                                                                                                                                     |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `.env.local`     | Variáveis públicas `VITE_*` e variáveis privadas sem prefixo, gravadas automaticamente pelo CLI Neon. Só `VITE_*` entra no bundle Vite. |
-| `api/.dev.vars`  | `APP_DATABASE_URL` do papel limitado, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET`, `APP_ORIGIN` e `ALLOWED_ORIGINS`.                |
-| `ops/.env.local` | Conexão direta administrativa, IDs e campos reservados para Resend/Cloudflare/Vercel. Não é carregado pela API.                         |
+| Arquivo                                 | Finalidade                                                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `.env.local`                            | Variáveis públicas Vite e configuração administrativa baixada pelo CLI Neon; não enviar esse arquivo à hospedagem. |
+| `api/.dev.vars`                         | Runtime local: Postgres limitado, Auth, cookie secret e S3 limitado ao bucket Jarne.                               |
+| `ops/.env.local`                        | Administração, IDs e link do primeiro acesso; nunca carregar na API.                                               |
+| `ops/.env.production.local`             | Lista preparada de variáveis para a produção na Vercel; contém somente credenciais necessárias ao runtime.         |
+| `ops/.env.operational-validation.local` | Conexão administrativa da branch de validação isolada.                                                             |
+| `ops/.env.runtime-validation.local`     | Runtime limitado da branch de validação.                                                                           |
 
-`VITE_DATA_MODE=neon` ativa o caminho autenticado. `VITE_NEON_AUTH_URL` é uma URL pública sincronizada para conferência; o navegador acessa Auth pelo proxy na mesma origem. `NEON_AUTH_JWKS_URL` fica disponível para futuras APIs com JWT; a implementação atual usa verificação de sessão pelo toolkit.
+Na Vercel, cadastrar somente as chaves do arquivo de runtime de produção, no projeto Jarne e ambiente Production. São `APP_DATABASE_URL`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL`, `NEON_AUTH_COOKIE_SECRET`, `APP_ENV`, `APP_ORIGIN`, `ALLOWED_ORIGINS`, `R2_ACCOUNT_ID`, `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `VITE_DATA_MODE`, `VITE_NEON_AUTH_URL` e `VITE_API_BASE_URL`. Nenhuma chave administrativa ou URL de administrador deve entrar na Function ou em `VITE_*`.
 
-O campo legado `DATABASE_URL` em `api/.dev.vars` está reservado para uma eventual implementação Cloudflare/Hyperdrive e não é usado por esta API. O runtime atual usa exclusivamente `APP_DATABASE_URL`. Chaves Cloudflare, Vercel e Resend continuam opcionais para executar o aplicativo local com Neon.
+O cookie secret de produção é próprio e diferente do local. A origem de produção e a allowlist são `https://jarne.vercel.app`. Previews precisam de banco e configuração próprios antes de serem usados com dados reais.
 
-## Provisionamento e migrations
+## Migrations e primeiro administrador
 
 ```bash
-neon init -y --org-id org-little-queen-10346868 --project-id sparkling-math-01277898 --branch production --services postgres,auth --no-agent-setup
-neon deploy
-npm run neon:sync-env
+npm run db:generate
 npm run db:migrate
-npm run neon:runtime
+npm run admin:setup
 ```
 
-`--no-agent-setup` evita a configuração automática de outros editores. As skills oficiais `neon`, `neon-auth` e `neon-postgres` foram instaladas neste workspace separadamente. A política de serviços fica em `neon.ts`; somente Postgres e Auth foram utilizados.
+Teste novas migrations em uma branch isolada primeiro. `MIGRATION_ENV_FILE` aponta o arquivo administrativo usado pelo migrador. As migrations 0001–0003 foram aplicadas na branch de validação antes de production. O backup anterior está no arquivo ignorado `ops/backups/before-operational-migration.json` (zero workspaces reais).
 
-`neon deploy` baixa as variáveis; não publica o frontend nem executa migrations de negócio. `neon:sync-env` preserva campos não relacionados e gera o secret local de cookies se estiver vazio. `neon:runtime` cria o papel limitado uma vez; em execuções seguintes reutiliza a credencial existente, sem rotacionar senhas silenciosamente.
+O primeiro administrador `jarne@vereda.com.br` já está ativo. Sua senha foi definida conforme pedido do usuário, não foi salva no projeto e não foi enviada por e-mail. Acesse `/login`; o convite inicial já foi utilizado.
 
-As migrations ficam em `drizzle/`; o schema Drizzle fica em `server/schema.js`. A política RLS e FORCE RLS fazem parte do SQL versionado. Novas migrations devem ser testadas em uma branch isolada antes de aplicar à branch de uso. `MIGRATION_ENV_FILE` permite fornecer outro arquivo administrativo ao script sem alterar o vínculo local. O teste desta entrega foi feito em branch temporária e depois aplicado em production.
+`admin:setup` conserva um administrador já ativo e prepara um convite apenas quando ainda não há esse administrador. Não concede perfil somente por correspondência de e-mail. O link de um novo convite, quando necessário, fica em `ADMIN_INVITE_URL` de `ops/.env.local` e expira em sete dias.
 
-## Publicar na Vercel
+Depois do primeiro acesso: cadastrar empresas em **Empresas**, criar convites em **Acessos e convites**, compartilhar os links diretamente e atribuir especialistas nas solicitações. A mesma página permite revogar convites, desativar usuários e consultar a auditoria. O próprio administrador não pode se desativar.
 
-O repositório está preparado para SPA Vite + uma Function Node. Ainda não foi publicado nem testado no domínio final. No projeto Vercel configure:
-
-| Variável                  | Valor/origem                                                        |
-| ------------------------- | ------------------------------------------------------------------- |
-| `VITE_DATA_MODE`          | `neon`                                                              |
-| `VITE_API_BASE_URL`       | `/api`                                                              |
-| `VITE_NEON_AUTH_URL`      | URL pública do Auth, se quiser manter a conferência de configuração |
-| `APP_DATABASE_URL`        | URL pooled limitada de `api/.dev.vars`, como secret                 |
-| `NEON_AUTH_BASE_URL`      | Base URL da mesma branch                                            |
-| `NEON_AUTH_COOKIE_SECRET` | Secret de cookies de pelo menos 32 caracteres, como secret          |
-| `APP_ORIGIN`              | Origem HTTPS final, sem barra no final                              |
-| `ALLOWED_ORIGINS`         | Lista explícita das origens autorizadas, separadas por vírgula      |
-
-Autorize a origem HTTPS final nos trusted domains do Neon Auth. Mantenha previews separados de production quando criar seus ambientes. Não copie `DATABASE_URL_UNPOOLED` nem tokens administrativos para a Function. O deploy Vercel continua sendo uma etapa separada, assim como DNS e domínio.
-
-## E-mail e documentos
-
-O Neon está com e-mail/senha habilitado e **sem exigência de verificação de e-mail**, conforme a configuração encontrada. Não alteramos essa política durante o teste. A tela de recuperação foi implementada, mas a entrega de e-mail e a troca de senha por um link recebido não foram comprovadas.
-
-Para configurar Resend: verifique um domínio, preencha `RESEND_API_KEY` e `AUTH_EMAIL_FROM` no arquivo administrativo e configure SMTP no Neon Auth (`smtp.resend.com`, porta `465`, usuário `resend`, senha igual à chave Resend). Habilite confirmação somente após comprovar entrega. [Guia de e-mail do Neon](https://neon.com/docs/auth/production-checklist), [SMTP Resend](https://resend.com/docs/send-with-smtp).
-
-Documentos continuam dentro do agregado privado no Postgres, com limite total de 3 MB de conteúdo codificado por workspace, limite de upload da interface de 1 MB e corpo de API de 4 MB. R2, links temporários e migração desses arquivos não foram implementados. Não foi feita importação do cache demonstrativo de visitantes.
-
-## Comprovação
+## Validação
 
 ```bash
 npm run build
 npm test
 npm run test:e2e
 npm run test:neon
+# Somente depois de publicar:
+npm run test:production
 ```
 
-`test:neon` é uma suíte opt-in: acessa os serviços reais configurados, cria duas contas com e-mails sintéticos em `example.com` e remove somente essas contas/workspaces ao terminar. Não aciona envio de e-mail. Não rode a suíte se você habilitar envio automático de confirmação antes de adaptar os testes para uma caixa de teste.
+`test:neon` usa o banco isolado indicado nos arquivos de validação e o Auth gerenciado configurado. Cria contas sintéticas em `example.com` e remove essas contas do Auth de produção e os registros do banco isolado ao terminar. A branch temporária `jarne-operational-validation` expira em 02/12/2026; recrie uma branch e atualize esses arquivos para testes futuros. Não habilitar confirmação automática de e-mail sem adaptar a suíte.
 
-Ela verifica cadastro no navegador, escrita de oportunidade pela interface, leitura direta do Postgres, reload, isolamento de contas, tentativa de forjar proprietário/perfil, RLS com papel limitado, conflito 409, origem não autorizada, logout/revogação, senha errada, novo login e restauração da sessão. A tela pública de redefinição também é verificada; e-mail e redefinição por mensagem recebida não são declarados prontos.
+`test:production` cria e remove somente suas próprias contas/empresas sintéticas na produção. Verifica signup real no navegador, CRM persistido após reload, convite de administrador e prestador, uso único/e-mail do convite, atribuição, proposta, aceite sem cobrança, execução, entrega, avaliação, notificações, conflito 409, isolamento entre empresas e RLS direto no banco, R2 privado, usuário desativado e revogação de sessão. Não utiliza o convite do primeiro administrador.
 
-As instruções anteriores à integração ficaram em [preparacao-inicial.md](preparacao-inicial.md) como registro da arquitetura inicialmente proposta. O fluxo ativo e seus limites são os descritos neste arquivo.
+Em 29/11/2026: build, 25 testes unitários e 16 de demonstração passaram. O fluxo integrado foi comprovado com Neon/R2 reais e no domínio publicado. O estado final e a evidência estão em [entrega.md](entrega.md). O arquivo histórico [preparacao-inicial.md](preparacao-inicial.md) descreve uma proposta anterior, não a configuração ativa.

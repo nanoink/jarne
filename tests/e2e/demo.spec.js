@@ -439,6 +439,28 @@ test('Prospecção administrativa persiste e converte o contato em empresa sem a
   await expect(page).toHaveURL('http://127.0.0.1:5173/');
 });
 
+test('Obra repassada pelo administrador aparece na Prospecção da empresa na demo', async ({
+  page,
+}) => {
+  await login(page, 'Administrador');
+  await page.getByRole('link', { name: 'Prospecção de obras', exact: true }).click();
+  await page.getByRole('button', { name: 'Cadastrar obra', exact: true }).click();
+  await page.getByLabel('Nome da obra', { exact: true }).fill('Canal de drenagem da indústria');
+  await page.getByLabel('Contratante', { exact: true }).fill('Indústria de Exemplo');
+  await page.getByRole('button', { name: 'Salvar obra', exact: true }).click();
+  await page.getByRole('button', { name: 'Repassar obra', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Empresa cliente', exact: true }).selectOption('c1');
+  await page.getByRole('button', { name: 'Confirmar repasse', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('na etapa Prospecção');
+  await switchRole(page, 'Empresa');
+  await page.goto('/comercial');
+  await expect(
+    page.locator('.stage-0 .lead-card').filter({ hasText: 'Canal de drenagem da indústria' }),
+  ).toBeVisible();
+  await page.goto('/prospeccao-obras');
+  await expect(page).toHaveURL('http://127.0.0.1:5173/');
+});
+
 test('Uma sessão anterior é atualizada sem perder o cadastro ou as solicitações', async ({
   page,
 }) => {

@@ -17,7 +17,9 @@ Abra **http://127.0.0.1:5173**. A configuração local atual usa Neon: crie uma 
 
 ## Banco e autenticação
 
-Contas reais usam Neon Auth e um workspace privado persistido no Postgres, inicialmente vazio. API, sessão e isolamento foram testados com os serviços reais. Novos cadastros recebem perfil de empresa; os perfis administrativos e de prestador continuam restritos à demonstração. Pagamentos e contratações permanecem simulados.
+Contas reais usam Neon Auth, empresas com vários membros e permissões de empresa, especialista e administrador. Solicitações, obras, CRM, atendimentos, convites e auditoria são registros individuais no Postgres, com controle de versão e RLS. Documentos ficam no bucket R2 privado `jarne-documentos`, acessíveis pela API autenticada. Não há dados fictícios nas contas reais.
+
+O administrador convida pessoas por links de uso único, válidos por sete dias, e atribui especialistas às solicitações. O atendimento segue proposta → aceite → execução → entrega → aprovação ou ajustes → avaliação. Cobranças e envio de e-mails foram adiados por decisão do usuário; as respectivas telas e rotas estão desabilitadas no modo operacional. O primeiro administrador `jarne@vereda.com.br` já está ativo, com senha definida conforme pedido do usuário.
 
 Os arquivos `.env.local`, `api/.dev.vars` e `ops/.env.local` são ignorados pelo Git. `env:setup` cria arquivos faltantes; `env:ready` valida a estrutura sem revelar valores. O [guia de configuração e publicação](ops/README.md) descreve variáveis Vercel, migrations, arquitetura, testes reais e pendências de e-mail/arquivos. Não coloque credenciais do banco em variáveis `VITE_*`. `npm run test:neon` executa a comprovação real; `npm run test:e2e` testa a demonstração.
 
@@ -34,6 +36,8 @@ Os três perfis podem ser selecionados na tela de entrada, com as credenciais j�
 O botão de saída no rodapé do menu permite trocar de perfil sem apagar as alterações da sessão. O prestador de exemplo é o engenheiro Rafael Mendes. O administrador consegue operar as demandas das sete categorias.
 
 ## O que está implementado
+
+As funcionalidades comerciais e os preços abaixo descrevem a **demonstração**. O modo operacional mantém os recursos de gestão e atendimento, sem checkout, assinaturas, repasses ou dados fictícios.
 
 ### Portal da empresa
 
@@ -127,11 +131,11 @@ Também é possível publicar pelo terminal, com sua conta Vercel:
 npx vercel
 ```
 
-O repositório está preparado para deploy; a criação do projeto na conta Vercel depende de acesso à conta de hospedagem. Referência: [documentação oficial de Vite na Vercel](https://vercel.com/docs/frameworks/frontend/vite).
+O projeto Vercel `jarne` já existe em `claytons-projects-b5904801`. Use esse projeto e configure somente suas variáveis de Production; não criar duplicatas. O estado da publicação está em [entrega.md](ops/entrega.md). Referência: [documentação oficial de Vite na Vercel](https://vercel.com/docs/frameworks/frontend/vite).
 
 ## Respostas operacionais do novo PDF
 
-**Como colocar online para aproximadamente 15 clientes?** Banco, login individual e isolamento por conta já estão conectados ao Neon. Configure as variáveis da API na Vercel e autorize o domínio no Neon Auth conforme o guia. Antes da operação comercial, ainda precisamos de e-mail confirmado, membros por empresa, acesso real de prestadores/administradores, documentos em storage e cobrança com gateway. O teste local dos serviços não substitui a validação do deploy no domínio final.
+**Como colocar online para aproximadamente 15 clientes?** Banco, login individual, membros por empresa, prestadores, administração e documentos privados já estão integrados. Cadastre as variáveis preparadas e publique no projeto Vercel existente conforme o guia. Cobranças e e-mails ficam para uma etapa posterior por decisão do usuário. O teste local dos serviços não substitui a validação do deploy no domínio final.
 
 **O cliente paga o especialista por checkout?** Na demonstração, ele negocia com o profissional, aprova a proposta e usa o checkout simulado. Na operação real, a API do servidor deve criar uma cobrança com o provedor e devolver o checkout; o pagamento precisa ser confirmado por webhook verificado, não pelo clique no botão. Não coloque credenciais do provedor em variáveis `VITE_*` ou no frontend. A assinatura de R$ 999,90 é uma cobrança separada dos honorários.
 
@@ -195,4 +199,4 @@ drizzle/                   Migrations SQL versionadas
 ops/                       Configuração administrativa e guia da integração
 ```
 
-A persistência inicial usa um agregado JSONB por conta, protegido no servidor e por RLS. A próxima fase deverá normalizar as entidades e acrescentar membros, permissões de prestadores/administradores, auditoria, storage e gateway de cobrança. A demonstração continua isolada dessa camada.
+A persistência operacional usa entidades separadas, com RLS, revisões, membros, permissões, auditoria e documentos no R2 privado. A demonstração continua isolada dessa camada. O gateway de cobrança e o envio de e-mails permanecem adiados.

@@ -486,7 +486,7 @@ export function RequestTable({ requests, compact = false }) {
     </div>
   );
 }
-export async function downloadPDF(name, content) {
+export async function downloadPDF(name, content, demo = true) {
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF();
   pdf.setFillColor(24, 62, 50);
@@ -508,13 +508,19 @@ export async function downloadPDF(name, content) {
   }
   pdf.setFontSize(8);
   pdf.setTextColor(110);
-  pdf.text('Ambiente de demonstracao - documento sem validade fiscal ou contratual.', 18, 286);
+  pdf.text(
+    demo
+      ? 'Ambiente de demonstracao - documento sem validade fiscal ou contratual.'
+      : 'Vereda - Registro de atendimento. Acompanhe a proposta na plataforma.',
+    18,
+    286,
+  );
   pdf.save(name.replace(/\.[^.]+$/, '') + '.pdf');
 }
 export function downloadDocument(doc) {
-  if (doc.dataUrl) {
+  if (doc.dataUrl || doc.downloadUrl) {
     const link = document.createElement('a');
-    link.href = doc.dataUrl;
+    link.href = doc.downloadUrl || doc.dataUrl;
     link.download = doc.name;
     link.click();
   } else downloadPDF(doc.name, doc.content || 'Documento de demonstração Vereda.');

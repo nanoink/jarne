@@ -11,20 +11,24 @@ const privateKeys = new Set([
   'CLOUDFLARE_API_TOKEN',
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
+  'R2_API_TOKEN',
   'VERCEL_TOKEN',
   'SMTP_PASSWORD',
   'DOCUMENT_LINK_SECRET',
+  'ADMIN_INVITE_URL',
 ]);
 const sources = [
   await readEnvFile('.env.local'),
   await readEnvFile('api/.dev.vars'),
   await readEnvFile('ops/.env.local'),
+  await readEnvFile('ops/.env.production.local'),
   process.env,
 ];
 const secrets = [];
 for (const [key, value] of sources.flatMap((values) => Object.entries(values))) {
   if (!privateKeys.has(key) || !value || value.length < 8) continue;
   secrets.push(value);
+  if (key === 'ADMIN_INVITE_URL') secrets.push(value.split('/').at(-1));
   if (key.includes('DATABASE_URL')) {
     try {
       const password = decodeURIComponent(new URL(value).password);
