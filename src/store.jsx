@@ -1,6 +1,8 @@
 import { createContext, useContext, useState } from 'react';
 import { accounts, createSeed, dateOffset } from './data';
 import { migrateDemoData } from './migrations';
+import { neonConfigured } from './auth';
+import { LiveStoreProvider } from './live-store';
 
 const Context = createContext(null);
 const DATA_KEY = 'vereda.demo.data.v1';
@@ -31,6 +33,31 @@ function loadAuth() {
   }
 }
 export function StoreProvider({ children }) {
+  const [mode, setMode] = useState(() => {
+    if (!neonConfigured) return 'demo';
+    try {
+      return sessionStorage.getItem('vereda.mode') === 'demo' ? 'demo' : 'neon';
+    } catch {
+      return 'neon';
+    }
+  });
+  const switchMode = (next) => {
+    try {
+      sessionStorage.setItem('vereda.mode', next);
+    } catch {
+      /* In-memory selection still works. */
+    }
+    setMode(next);
+  };
+  return mode === 'neon' ? (
+    <LiveStoreProvider Context={Context} switchMode={switchMode}>
+      {children}
+    </LiveStoreProvider>
+  ) : (
+    <DemoStoreProvider switchMode={switchMode}>{children}</DemoStoreProvider>
+  );
+}
+function DemoStoreProvider({ children, switchMode }) {
   const [data, setData] = useState(loadData);
   const [role, setRole] = useState(loadAuth);
   const [toast, setToast] = useState(null);
@@ -113,6 +140,9 @@ export function StoreProvider({ children }) {
         toast,
         setToast,
         storageWarning,
+        mode: 'demo',
+        neonConfigured,
+        switchMode,
       }}
     >
       {children}

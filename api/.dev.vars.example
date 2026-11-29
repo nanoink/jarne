@@ -1,0 +1,29 @@
+# API Node/Vercel. Cloudflare/Hyperdrive ficam para uma etapa posterior.
+# Este arquivo nao e carregado pelo frontend.
+APP_ENV=development
+APP_ORIGIN=http://127.0.0.1:5173
+ALLOWED_ORIGINS=http://127.0.0.1:5173
+
+# Base URL de Managed Better Auth, da branch de desenvolvimento da Vereda.
+# Nao usar BETTER_AUTH_SECRET: esse secret pertence a alternativa self-managed.
+NEON_AUTH_BASE_URL=
+NEON_AUTH_JWKS_URL=
+# Gerado localmente por npm run neon:sync-env; nao e a chave administrativa Neon.
+NEON_AUTH_COOKIE_SECRET=
+
+# Conexao POOLED do papel limitado vereda_runtime. Nunca usar neondb_owner.
+# Gerada por npm run neon:runtime apos as migrations.
+APP_DATABASE_URL=
+
+# Reservada para futura API Cloudflare: conexao DIRETA do papel limitado.
+# No Worker remoto, o binding HYPERDRIVE fornece a conexao; nao publicar DATABASE_URL.
+# Nunca colocar aqui a conexao do administrador ou DATABASE_URL_UNPOOLED.
+DATABASE_URL=
+
+# Secret exclusivo deste projeto para futuros links temporarios de documentos.
+# Gere localmente com: node --input-type=module -e "import {randomBytes} from 'node:crypto'; console.log(randomBytes(32).toString('base64url'))"
+# Esse comando exibe o secret no SEU terminal. Nunca cole o valor no chat.
+DOCUMENT_LINK_SECRET=
+
+# Bindings HYPERDRIVE e DOCUMENTS_BUCKET serao declarados no Wrangler.
+# Nao sao chaves de API e nao devem receber connection strings neste arquivo.

@@ -1,6 +1,6 @@
 # Vereda · Plataforma de serviços ambientais
 
-Versão demonstrativa do escopo enviado no compartilhamento e no PDF, atualizada com as melhorias do documento **Documento sem título (10).pdf**. Interface em português, feita em **React + JavaScript + Vite**, pronta para hospedagem estática na Vercel. “Vereda” é a marca provisória utilizada na apresentação.
+Plataforma em português feita em **React + JavaScript + Vite**, com API Node/Hono preparada para Vercel e integração real com **Postgres e Neon Auth** no projeto Jarne. “Vereda” é a marca provisória da apresentação. Os três perfis demonstrativos e os fluxos comerciais simulados foram preservados.
 
 ![Visão geral da plataforma](docs/screenshots/dashboard.png)
 
@@ -13,7 +13,13 @@ npm install
 npm run dev
 ```
 
-Abra **http://127.0.0.1:5173**. Não é necessário configurar banco de dados, chaves, variáveis de ambiente ou serviços externos.
+Abra **http://127.0.0.1:5173**. A configuração local atual usa Neon: crie uma conta pela tela de entrada. **Explorar demonstração** abre os exemplos fictícios. Para rodar somente a demonstração sem serviços externos, use `VITE_DATA_MODE=demo` em `.env.local`.
+
+## Banco e autenticação
+
+Contas reais usam Neon Auth e um workspace privado persistido no Postgres, inicialmente vazio. API, sessão e isolamento foram testados com os serviços reais. Novos cadastros recebem perfil de empresa; os perfis administrativos e de prestador continuam restritos à demonstração. Pagamentos e contratações permanecem simulados.
+
+Os arquivos `.env.local`, `api/.dev.vars` e `ops/.env.local` são ignorados pelo Git. `env:setup` cria arquivos faltantes; `env:ready` valida a estrutura sem revelar valores. O [guia de configuração e publicação](ops/README.md) descreve variáveis Vercel, migrations, arquitetura, testes reais e pendências de e-mail/arquivos. Não coloque credenciais do banco em variáveis `VITE_*`. `npm run test:neon` executa a comprovação real; `npm run test:e2e` testa a demonstração.
 
 ## Acessos de demonstração
 
@@ -84,7 +90,9 @@ Para uma apresentação rápida, já existem uma proposta jurídica aguardando a
 
 Teste também uma solicitação de gestão comercial ou de obras: o valor permanece zero e a aprovação não gera cobrança. O cache anterior é migrado para o novo modelo, preservando solicitações, arquivos, contatos e pagamentos já registrados. Mensalidades pendentes passam para R$ 999,90 e cobranças pendentes de serviços que se tornaram gratuitos são canceladas.
 
-## Dados temporários e limites desta fase
+## Dados da demonstração e limites desta fase
+
+Os itens abaixo descrevem **o modo de demonstração**. Em contas reais, os dados são privados e persistem no Postgres; os limites e as etapas ainda pendentes estão no [guia da integração](ops/README.md).
 
 - A aplicação utiliza `sessionStorage`, com estado React em memória. As alterações sobrevivem a recarregamentos e à troca de perfil **na mesma aba**. Não há sincronização entre abas, dispositivos ou visitantes.
 - Encerrar a sessão da aba normalmente descarta os dados. Alguns navegadores restauram o `sessionStorage` quando restauram abas. O botão **Restaurar demo** é a forma explícita de apagar as alterações e voltar aos exemplos.
@@ -104,14 +112,14 @@ A configuração está em [`vercel.json`](vercel.json), incluindo o redirecionam
 
 No painel da Vercel, importe o repositório com:
 
-| Configuração          | Valor         |
-| --------------------- | ------------- |
-| Framework Preset      | Vite          |
-| Install Command       | npm ci        |
-| Build Command         | npm run build |
-| Output Directory      | dist          |
-| Node.js               | 24.x          |
-| Environment Variables | Nenhuma       |
+| Configuração          | Valor                                             |
+| --------------------- | ------------------------------------------------- |
+| Framework Preset      | Vite                                              |
+| Install Command       | npm ci                                            |
+| Build Command         | npm run build                                     |
+| Output Directory      | dist                                              |
+| Node.js               | 24.x                                              |
+| Environment Variables | [Lista no guia](ops/README.md#publicar-na-vercel) |
 
 Também é possível publicar pelo terminal, com sua conta Vercel:
 
@@ -123,7 +131,7 @@ O repositório está preparado para deploy; a criação do projeto na conta Verc
 
 ## Respostas operacionais do novo PDF
 
-**Como colocar online para aproximadamente 15 clientes?** O frontend já pode ser publicado na Vercel com as configurações acima para demonstração. Para os 15 clientes operarem com dados reais, a próxima fase precisa substituir o cache por persistência central, criar credenciais individuais e aplicar autorização por empresa no servidor. Publicar esta versão não cria contas nem sincroniza os navegadores. Uma arquitetura possível é Vercel para a interface/API e Firebase para autenticação, dados e arquivos; outra é um backend com Cloudflare D1/R2. Nenhuma dessas integrações está habilitada neste escopo.
+**Como colocar online para aproximadamente 15 clientes?** Banco, login individual e isolamento por conta já estão conectados ao Neon. Configure as variáveis da API na Vercel e autorize o domínio no Neon Auth conforme o guia. Antes da operação comercial, ainda precisamos de e-mail confirmado, membros por empresa, acesso real de prestadores/administradores, documentos em storage e cobrança com gateway. O teste local dos serviços não substitui a validação do deploy no domínio final.
 
 **O cliente paga o especialista por checkout?** Na demonstração, ele negocia com o profissional, aprova a proposta e usa o checkout simulado. Na operação real, a API do servidor deve criar uma cobrança com o provedor e devolver o checkout; o pagamento precisa ser confirmado por webhook verificado, não pelo clique no botão. Não coloque credenciais do provedor em variáveis `VITE_*` ou no frontend. A assinatura de R$ 999,90 é uma cobrança separada dos honorários.
 
@@ -133,7 +141,7 @@ Como referência técnica, o [guia oficial de split do Asaas](https://docs.asaas
 
 **Como incluir a prospecção no administrador?** A aba já está implementada em `/prospeccao`, com fluxo de Prospecção → Demonstração → Negociação → Cliente conquistado. Use “Cadastrar como cliente” no cartão para completar os dados da empresa e vincular o cadastro ao prospecto. Não há envio automático de e-mail ou WhatsApp.
 
-Para conferir a versão de produção localmente:
+Para conferir somente os arquivos estáticos de produção localmente (o preview não fornece API):
 
 ```bash
 npm run build
@@ -146,6 +154,7 @@ npm run preview
 npm test
 npx playwright install chromium
 npm run test:e2e
+npm run test:neon
 npm run build
 ```
 
@@ -167,6 +176,8 @@ src/
   domain.js                Regras puras de cobrança, etapas e formatação
   migrations.js            Atualização compatível do cache anterior
   store.jsx                Estado compartilhado e cache de sessão
+  live-store.jsx           Estado conectado, fila de gravação e conflitos
+  auth.js                  Cliente Neon Auth por proxy na mesma origem
   styles.css               Identidade visual e responsividade
   pages/
     Dashboard.jsx          Visões gerais por perfil
@@ -177,6 +188,11 @@ src/
 tests/
   domain.test.js           Testes das regras
   e2e/demo.spec.js          Testes reais no Chromium
+  neon/services.spec.js    Testes opt-in contra Postgres e Auth reais
+server/                    API Hono, acesso Drizzle/pg e validação
+api/index.js               Entrada da Function Node na Vercel
+drizzle/                   Migrations SQL versionadas
+ops/                       Configuração administrativa e guia da integração
 ```
 
-Na próxima fase, a camada de estado em `store.jsx` deve ser substituída por um repositório persistente e APIs. Firebase/Firestore ou Cloudflare D1/R2 podem armazenar os registros e arquivos; autenticação, autorização no servidor, auditoria, cobrança e assinatura devem ser integradas aos serviços correspondentes. Os componentes de tela já estão separados das regras de domínio para facilitar essa evolução.
+A persistência inicial usa um agregado JSONB por conta, protegido no servidor e por RLS. A próxima fase deverá normalizar as entidades e acrescentar membros, permissões de prestadores/administradores, auditoria, storage e gateway de cobrança. A demonstração continua isolada dessa camada.

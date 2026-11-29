@@ -4,13 +4,25 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && node scripts/check-client-secrets.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test tests/domain.test.js",
+    "test": "node --test tests/domain.test.js tests/config.test.js",
     "test:e2e": "playwright test",
+    "test:neon": "playwright test --config playwright.neon.config.js",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "env:setup": "node scripts/setup-env.mjs",
+    "env:check": "node scripts/check-env.mjs",
+    "env:ready": "node scripts/check-env.mjs --ready",
+    "cloudflare:check": "node scripts/check-cloudflare.mjs",
+    "test:config": "node --test tests/config.test.js",
+    "dev:ui": "vite --host 127.0.0.1",
+    "dev:api": "node --watch scripts/dev-api.mjs",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node scripts/migrate.mjs",
+    "neon:sync-env": "node scripts/sync-neon-env.mjs",
+    "neon:runtime": "node scripts/setup-neon-runtime.mjs"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -18,15 +30,25 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.0",
     "@fontsource-variable/manrope": "^5.3.0",
+    "@hono/node-server": "^2.1.11",
+    "@neon/auth": "^0.8.2",
+    "@neon/config": "^1.14.8",
+    "@neon/env": "^2.1.11",
+    "@vercel/functions": "^3.12.0",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.73.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.5"
+    "react-router-dom": "^7.18.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@vitejs/plugin-react": "^6.3.0",
+    "drizzle-kit": "^0.31.11",
     "prettier": "^3.10.1",
     "vite": "^8.3.8"
   }

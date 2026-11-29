@@ -8,6 +8,7 @@ import Dashboard from './pages/Dashboard';
 import { Catalog, NewRequest, RequestDetail, Requests } from './pages/Requests';
 import { Finance, Plans } from './pages/Billing';
 import Prospecting from './pages/Prospecting';
+import LiveLogin from './pages/LiveLogin';
 import {
   Documents,
   Works,
@@ -61,7 +62,7 @@ const navigation = [
 ];
 
 function Login() {
-  const { login } = useStore();
+  const { login, neonConfigured, switchMode } = useStore();
   const navigate = useNavigate();
   const [selected, setSelected] = useState('cliente');
   const [email, setEmail] = useState(accounts.cliente.email);
@@ -123,6 +124,11 @@ function Login() {
             começa aqui.
           </h2>
           <p>Acesse sua conta e vamos crescer juntos.</p>
+          {neonConfigured && (
+            <button className="btn btn-secondary btn-full" onClick={() => switchMode('neon')}>
+              Entrar com minha conta
+            </button>
+          )}
           <div className="login-tabs" role="group" aria-label="Perfil de demonstração">
             {Object.entries(accounts).map(([role, account]) => (
               <button
@@ -233,7 +239,20 @@ export function Landscape() {
 }
 
 function Shell() {
-  const { role, user, data, logout, reset, visibleRequests, storageWarning, update } = useStore();
+  const {
+    role,
+    user,
+    data,
+    logout,
+    reset,
+    visibleRequests,
+    storageWarning,
+    update,
+    mode,
+    saveStatus,
+    saveError,
+    retrySave,
+  } = useStore();
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -281,8 +300,8 @@ function Shell() {
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
   }, []);
-  const performLogout = () => {
-    logout();
+  const performLogout = async () => {
+    if ((await logout()) === false) return;
     navigate('/login');
   };
   return (
@@ -473,14 +492,40 @@ function Shell() {
         <div className="demo-strip">
           <span>
             <Icon name="FlaskConical" size={14} />
-            Ambiente de demonstração
-            <span className="demo-strip-detail"> · Dados temporários nesta aba</span>
+            {mode === 'neon' ? 'Sua conta' : 'Ambiente de demonstração'}
+            <span className="demo-strip-detail">
+              {mode === 'neon'
+                ? ` · ${saveStatus === 'saved' ? 'Alterações salvas' : saveStatus === 'error' || saveStatus === 'conflict' ? 'Alterações não salvas' : 'Salvando…'}`
+                : ' · Dados temporários nesta aba'}
+            </span>
           </span>
-          <button onClick={() => setResetOpen(true)}>
-            <Icon name="RotateCcw" size={13} />
-            Restaurar demo
-          </button>
+          {mode === 'demo' && (
+            <button onClick={() => setResetOpen(true)}>
+              <Icon name="RotateCcw" size={13} />
+              Restaurar demo
+            </button>
+          )}
         </div>
+        {mode === 'neon' && (
+          <div className="live-workspace-note">
+            Seus dados são privados e ficam salvos na sua conta. Contratações e pagamentos ainda são
+            simulados nesta versão.
+          </div>
+        )}
+        {mode === 'neon' && ['error', 'conflict'].includes(saveStatus) && (
+          <div className="storage-warning" role="alert">
+            {saveError}{' '}
+            {saveStatus === 'conflict' ? (
+              <button className="text-link" onClick={() => window.location.reload()}>
+                Recarregar dados do servidor
+              </button>
+            ) : (
+              <button className="text-link" onClick={retrySave}>
+                Tentar salvar novamente
+              </button>
+            )}
+          </div>
+        )}
         {storageWarning && (
           <div className="storage-warning" role="alert">
             O navegador atingiu o limite de armazenamento. As alterações atuais continuam em
@@ -595,7 +640,7 @@ function Shell() {
           <span>© {new Date().getFullYear()} Vereda. Crescer com propósito.</span>
           <span>
             <i />
-            Todos os sistemas demonstrativos operacionais
+            {mode === 'neon' ? 'Conta conectada' : 'Todos os sistemas demonstrativos operacionais'}
           </span>
         </footer>
       </div>
@@ -659,11 +704,37 @@ function RoleGuard({ roles, children }) {
   return roles.includes(role) ? children : <Navigate to="/" replace />;
 }
 export default function App() {
-  const { role } = useStore();
+  const { role, mode, loading, loadError, bootstrap, switchMode } = useStore();
+  if (loading)
+    return (
+      <div className="fatal-error" role="status">
+        Carregando sua conta…
+      </div>
+    );
+  if (loadError)
+    return (
+      <div className="fatal-error">
+        <h1>Não foi possível abrir sua conta.</h1>
+        <p role="alert">{loadError}</p>
+        <button className="btn btn-primary" onClick={bootstrap}>
+          Tentar novamente
+        </button>
+        <button className="text-link" onClick={() => switchMode('demo')}>
+          Explorar demonstração
+        </button>
+      </div>
+    );
   return (
     <>
       <Routes>
-        <Route path="/login" element={role ? <Navigate to="/" replace /> : <Login />} />
+        <Route
+          path="/login"
+          element={role ? <Navigate to="/" replace /> : mode === 'neon' ? <LiveLogin /> : <Login />}
+        />
+        <Route
+          path="/auth/reset-password"
+          element={mode === 'neon' ? <LiveLogin /> : <Navigate to="/login" replace />}
+        />
         <Route path="*" element={role ? <Shell /> : <Navigate to="/login" replace />} />
       </Routes>
       <Toast />
