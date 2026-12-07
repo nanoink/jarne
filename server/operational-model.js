@@ -5,6 +5,16 @@ import { services } from '../src/data.js';
 import { AppError, requireCondition } from './errors.js';
 
 export const capabilities = { billing: false, emails: false, files: true, invitations: true };
+export function canUseClientProspecting(actor, user) {
+  const owner = process.env.PROSPECTING_OWNER_EMAIL?.trim().toLowerCase();
+  return Boolean(
+    owner &&
+    actor.active &&
+    actor.role === 'admin' &&
+    actor.email.toLowerCase() === owner &&
+    user.email?.toLowerCase() === owner,
+  );
+}
 export const makeId = (prefix = 'JR') =>
   `${prefix}-${randomUUID().replaceAll('-', '').slice(0, 16)}`;
 export const hashToken = (token) => createHash('sha256').update(token).digest('hex');
@@ -30,6 +40,11 @@ export const companySchema = z
     name: str(120).min(3),
     shortName: str(80).min(2),
     cnpj: str(30),
+    cpf: z
+      .string()
+      .regex(/^\d{11}$|^$/)
+      .optional(),
+    personType: z.enum(['PF', 'PJ']).optional(),
     contact: str(120),
     email: str(320),
     phone: str(40),
@@ -110,6 +125,21 @@ const workDetails = z
     notes: str(5000),
   })
   .strict();
+export const prospectContact = z
+  .object({
+    name: str(120).min(1),
+    legalName: str(200),
+    cnpj: str(18),
+    phone: str(60),
+    alternatePhone: str(60),
+    email: str(320),
+    address: str(300),
+    city: str(100),
+    state: str(2),
+    cnae: str(16),
+    activity: str(250),
+  })
+  .strict();
 const lead = z
   .object({
     id,
@@ -120,6 +150,7 @@ const lead = z
     stage: z.enum(['Prospecção', 'Proposta', 'Negociação', 'Fechado']),
     date,
     workDetails: workDetails.optional(),
+    prospectContact: prospectContact.optional(),
   })
   .strict();
 const workProspect = lead

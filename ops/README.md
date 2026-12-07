@@ -1,6 +1,8 @@
 # Operação Jarne / Vereda
 
-Aplicativo React/Vite + API Node/Hono para Vercel, Neon Auth, Postgres/Drizzle e R2 privado. “Vereda” continua como marca provisória. **Cobranças e e-mails foram adiados por solicitação do usuário**: não há checkout real, assinatura, repasse, confirmação por e-mail ou recuperação por e-mail no modo operacional. A demonstração conserva seus exemplos isolados em sessionStorage.
+Aplicativo React/Vite + API Node/Hono para Vercel, Neon Auth, Postgres/Drizzle e R2 privado. “Vereda” continua como marca provisória. O painel de mensalidades e o checkout recorrente estão preparados. A abertura do checkout depende da conexão com o Asaas. A recuperação de senha por e-mail depende da verificação do remetente no Resend. A demonstração conserva seus exemplos isolados em sessionStorage.
+
+Guias de configuração para [Asaas](asaas.md) e [Resend](resend.md).
 
 ## Infraestrutura vinculada
 

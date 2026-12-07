@@ -19,6 +19,7 @@ import {
   validate,
   validateRequestChange,
   capabilities,
+  canUseClientProspecting,
   makeId,
   hashToken,
   today,
@@ -127,7 +128,7 @@ export async function getOperationalView(tx, user) {
             : 'Empresa',
       initials: actor.name.slice(0, 2).toUpperCase(),
     },
-    capabilities,
+    capabilities: { ...capabilities, clientProspecting: canUseClientProspecting(actor, user) },
   };
 }
 async function recordAudit(tx, actor, action, id, organizationId, details = {}) {
@@ -152,6 +153,8 @@ const companyFields = [
   'name',
   'shortName',
   'cnpj',
+  'cpf',
+  'personType',
   'contact',
   'email',
   'phone',
@@ -200,10 +203,14 @@ export async function applyOperations(tx, user, input) {
           actor.role === 'admin' || actor.organizationId === row.id,
           'Empresa não autorizada.',
         );
-        const value = validate(
-          companySchema,
-          companyValue({ ...row.payload, ...op.patch, id: row.id }),
-        );
+        const next = { ...row.payload, ...op.patch, id: row.id };
+        if (actor.role !== 'admin') {
+          next.personType = row.payload.personType;
+          next.cpf = row.payload.cpf;
+          next.active = row.payload.active;
+          if (row.payload.personType === 'PF') next.cnpj = '';
+        }
+        const value = validate(companySchema, companyValue(next));
         await tx
           .update(organizations)
           .set({ payload: value, version: row.version + 1 })
@@ -342,6 +349,8 @@ export async function applyOperations(tx, user, input) {
       if (op.kind === 'leads') {
         delete value.workDetails;
         if (row?.payload.workDetails) value.workDetails = row.payload.workDetails;
+        delete value.prospectContact;
+        if (row?.payload.prospectContact) value.prospectContact = row.payload.prospectContact;
       }
       value = validate(schemas[op.kind], value);
     } else if (op.kind === 'prospects' || op.kind === 'workProspects') {
@@ -492,7 +501,7 @@ export async function createInvitation(tx, user, input) {
   const data = validate(
     z
       .object({
-        email: z.email().max(320),
+        email: z.email().max(320).optional(),
         role: z.enum(['cliente', 'prestador', 'admin']),
         organizationId: z.string().max(100).nullable().optional(),
         name: z.string().max(120).optional(),
@@ -512,12 +521,17 @@ export async function createInvitation(tx, user, input) {
       .strict(),
     input,
   );
-  if (data.role === 'cliente') {
+  requireCondition(data.role !== 'admin' || data.email, 'Informe o e-mail do administrador.', 422);
+  if (data.role === 'cliente' && data.organizationId) {
     const [company] = await tx
       .select()
       .from(organizations)
       .where(eq(organizations.id, data.organizationId || ''));
-    requireCondition(company, 'Selecione a empresa do convidado.', 422);
+    requireCondition(
+      company && company.payload.active !== false,
+      'Selecione uma empresa ativa.',
+      422,
+    );
   }
   if (data.role === 'prestador')
     requireCondition(Boolean(data.service), 'Selecione a categoria do especialista.', 422);
@@ -527,7 +541,7 @@ export async function createInvitation(tx, user, input) {
   await tx.insert(invitations).values({
     id,
     tokenHash: hashToken(token),
-    email: data.email.toLowerCase(),
+    email: data.email?.toLowerCase() || null,
     role: data.role,
     organizationId: data.role === 'cliente' ? data.organizationId : null,
     payload: data,

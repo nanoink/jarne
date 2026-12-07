@@ -6094,6 +6094,82 @@ th {
   color: #63735f;
   border-bottom: 1px solid #e4e9df;
 }
+
+.client-prospecting-panel {
+  display: grid;
+  gap: 20px;
+  padding: 22px;
+  margin-bottom: 20px;
+}
+.client-prospecting-form {
+  display: grid;
+  gap: 16px;
+}
+.client-prospecting-form .form-row > * {
+  flex: 1;
+  min-width: 0;
+}
+.client-prospecting-form label,
+.client-prospecting-history {
+  margin-bottom: 0;
+}
+.client-prospecting-controls {
+  align-items: flex-end;
+}
+.client-prospecting-controls .btn {
+  flex: 0 0 auto;
+}
+.client-prospecting-history {
+  max-width: 100%;
+}
+.client-prospecting-results {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.client-prospecting-results p {
+  margin-top: 4px;
+}
+.client-prospecting-table input[type='checkbox'] {
+  width: 16px;
+  min-height: 16px;
+}
+.client-prospecting-table small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.client-prospecting-companies {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+}
+.client-prospecting-receipt {
+  border: 1px solid #dbe7d6;
+  border-radius: 10px;
+  padding: 12px 16px;
+  background: #f4f8f1;
+}
+.client-prospecting-receipt ul {
+  padding-left: 18px;
+  margin: 6px 0 0;
+}
+.prospect-contact-details {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+.prospect-contact-details dt {
+  font-weight: 700;
+}
+.prospect-contact-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 500px) {
   .live-login-card {
     padding: 28px 22px;

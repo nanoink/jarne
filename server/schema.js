@@ -100,7 +100,7 @@ export const documents = pgTable(
 export const invitations = pgTable('jarne_invitations', {
   id: text('id').primaryKey(),
   tokenHash: text('token_hash').notNull().unique(),
-  email: text('email').notNull(),
+  email: text('email'),
   role: text('role').notNull(),
   organizationId: text('organization_id').references(() => organizations.id),
   payload: jsonb('payload').notNull(),
@@ -119,3 +119,33 @@ export const audit = pgTable('jarne_audit', {
   details: jsonb('details').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const clientProspectSearches = pgTable(
+  'jarne_client_prospect_searches',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    filters: jsonb('filters').notNull(),
+    leads: jsonb('leads').notNull(),
+    total: integer('total').notNull(),
+    count: integer('result_count').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('jarne_client_prospect_searches_owner').on(table.ownerId, table.createdAt)],
+);
+
+export const clientProspectDeliveries = pgTable(
+  'jarne_client_prospect_deliveries',
+  {
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    leadKey: text('lead_key').notNull(),
+    searchId: text('search_id')
+      .notNull()
+      .references(() => clientProspectSearches.id),
+    sentBy: text('sent_by').notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.organizationId, table.leadKey] })],
+);

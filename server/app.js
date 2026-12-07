@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { bodyLimit } from 'hono/body-limit';
 import { handleAuthProxyRequest, handleAuthRequest } from '@neon/auth/server';
 import { operationalRoutes } from './operational-routes.js';
+import { monthlyBillingRoutes, monthlyBillingWebhook } from './monthly-billing.js';
+import { clientProspectingRoutes } from './client-prospecting.js';
 import { AppError } from './errors.js';
 import { loadServerEnv } from './env.js';
 
@@ -15,6 +17,7 @@ app.use('/api/*', async (c, next) => {
     .split(',')
     .map((s) => s.trim());
   const origin = c.req.header('origin');
+  if (c.req.method === 'POST' && c.req.path === '/api/asaas/webhook') return next();
   if (origin && !allowed.includes(origin)) return c.json({ error: 'Origem não autorizada.' }, 403);
   if (!['GET', 'HEAD'].includes(c.req.method)) {
     if (!origin || !allowed.includes(origin)) return c.json({ error: 'Origem obrigatória.' }, 403);
@@ -30,11 +33,22 @@ app.use(
     onError: (c) => c.json({ error: 'Limite de 4 MB excedido.' }, 413),
   }),
 );
+monthlyBillingWebhook(app);
 
 const authPaths = new Set(['get-session', 'sign-in/email', 'sign-up/email', 'sign-out']);
+const passwordRecoveryEnabled = () => process.env.AUTH_PASSWORD_RESET_ENABLED === 'true';
+const recoverySchemas = {
+  'request-password-reset': z.object({ email: z.email().max(320) }).strict(),
+  'reset-password': z
+    .object({ token: z.string().min(1).max(512), newPassword: z.string().min(8).max(128) })
+    .strict(),
+};
+app.get('/api/auth/features', (c) => c.json({ passwordRecovery: passwordRecoveryEnabled() }));
 app.all('/api/auth/*', async (c) => {
   const path = c.req.path.slice('/api/auth/'.length);
-  if (!authPaths.has(path)) return c.json({ error: 'Rota indisponível.' }, 404);
+  const recoverySchema = Object.hasOwn(recoverySchemas, path) ? recoverySchemas[path] : null;
+  if (!authPaths.has(path) && !(recoverySchema && passwordRecoveryEnabled()))
+    return c.json({ error: 'Rota indisponível.' }, 404);
   if (c.req.method !== (path === 'get-session' ? 'GET' : 'POST'))
     return c.json({ error: 'Método indisponível.' }, 405);
   if (!process.env.NEON_AUTH_BASE_URL || !process.env.NEON_AUTH_COOKIE_SECRET)
@@ -66,6 +80,20 @@ app.all('/api/auth/*', async (c) => {
       );
     if (!parsed.success) return c.json({ error: 'Dados de acesso inválidos.' }, 422);
     request = new Request(request, { body: JSON.stringify(parsed.data) });
+  }
+  if (recoverySchema) {
+    const parsed = recoverySchema.safeParse(
+      await request
+        .clone()
+        .json()
+        .catch(() => null),
+    );
+    if (!parsed.success) return c.json({ error: 'Dados de recuperação inválidos.' }, 422);
+    const body = parsed.data;
+    if (path === 'request-password-reset') {
+      body.redirectTo = new URL('/auth/reset-password', process.env.APP_ORIGIN).href;
+    }
+    request = new Request(request, { body: JSON.stringify(body) });
   }
   return handleAuthProxyRequest({
     request,
@@ -106,6 +134,8 @@ app.use('/api/*', async (c, next) => {
 });
 
 operationalRoutes(app);
+monthlyBillingRoutes(app);
+clientProspectingRoutes(app);
 app.notFound((c) => c.json({ error: 'Rota não encontrada.' }, 404));
 app.onError((error, c) => {
   if (error instanceof AppError) return c.json({ error: error.message }, error.status);

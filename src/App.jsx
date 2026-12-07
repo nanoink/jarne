@@ -9,6 +9,8 @@ import { Catalog, NewRequest, RequestDetail, Requests } from './pages/Requests';
 import { Finance, Plans } from './pages/Billing';
 import Prospecting from './pages/Prospecting';
 import WorkProspecting from './pages/WorkProspecting';
+import ClientProspecting from './pages/ClientProspecting';
+import MonthlyBilling from './pages/MonthlyBilling';
 import LiveLogin from './pages/LiveLogin';
 import Access, { Invitation } from './pages/Access';
 import {
@@ -43,6 +45,13 @@ const navigation = [
       },
       { to: '/empresas', label: 'Empresas', icon: 'Building2', roles: ['admin'] },
       { to: '/prospeccao', label: 'Prospecção de clientes', icon: 'Target', roles: ['admin'] },
+      {
+        to: '/robo-prospeccao',
+        label: 'Robô de prospecção',
+        icon: 'Sparkles',
+        roles: ['admin'],
+        capability: 'clientProspecting',
+      },
       { to: '/prospeccao-obras', label: 'Prospecção de obras', icon: 'HardHat', roles: ['admin'] },
       { to: '/especialistas', label: 'Especialistas', icon: 'Users', roles: ['cliente', 'admin'] },
       { to: '/acessos', label: 'Acessos e convites', icon: 'Shield', roles: ['admin'], live: true },
@@ -53,6 +62,14 @@ const navigation = [
     items: [
       { to: '/documentos', label: 'Documentos', icon: 'FolderOpen' },
       { to: '/financeiro', label: 'Financeiro', icon: 'Wallet' },
+      { to: '/mensalidades', label: 'Mensalidades', icon: 'Wallet', roles: ['admin'], live: true },
+      {
+        to: '/mensalidade',
+        label: 'Minha mensalidade',
+        icon: 'Wallet',
+        roles: ['cliente'],
+        live: true,
+      },
       {
         to: '/planos',
         label: 'Minha assinatura',
@@ -253,6 +270,7 @@ function Shell() {
     storageWarning,
     update,
     mode,
+    capabilities,
     saveStatus,
     saveError,
     retrySave,
@@ -364,6 +382,7 @@ function Shell() {
                   (item) =>
                     (!item.roles || item.roles.includes(role)) &&
                     (!item.live || mode === 'neon') &&
+                    (!item.capability || capabilities?.[item.capability]) &&
                     (mode !== 'neon' || !['/financeiro', '/planos'].includes(item.to)) &&
                     !(mode === 'demo' && role === 'admin' && item.to === '/especialistas'),
                 )
@@ -569,6 +588,36 @@ function Shell() {
             <Route path="/solicitacoes/:id" element={<RequestDetail />} />
             <Route path="/documentos" element={<Documents />} />
             <Route
+              path="/robo-prospeccao"
+              element={
+                role === 'admin' && capabilities?.clientProspecting ? (
+                  <ClientProspecting />
+                ) : (
+                  <Navigate to="/" replace />
+                )
+              }
+            />
+            {mode === 'neon' && (
+              <>
+                <Route
+                  path="/mensalidades"
+                  element={
+                    <RoleGuard roles={['admin']}>
+                      <MonthlyBilling admin />
+                    </RoleGuard>
+                  }
+                />
+                <Route
+                  path="/mensalidade"
+                  element={
+                    <RoleGuard roles={['cliente']}>
+                      <MonthlyBilling />
+                    </RoleGuard>
+                  }
+                />
+              </>
+            )}
+            <Route
               path="/financeiro"
               element={mode === 'neon' ? <Navigate to="/" replace /> : <Finance />}
             />
@@ -764,7 +813,12 @@ export default function App() {
           path="/login"
           element={role ? <Navigate to="/" replace /> : mode === 'neon' ? <LiveLogin /> : <Login />}
         />
-        <Route path="/auth/reset-password" element={<Navigate to="/login" replace />} />
+        <Route
+          path="/auth/reset-password"
+          element={
+            mode === 'neon' ? <LiveLogin key="reset" reset /> : <Navigate to="/login" replace />
+          }
+        />
         <Route path="*" element={role ? <Shell /> : <Navigate to="/login" replace />} />
       </Routes>
       <Toast />

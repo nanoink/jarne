@@ -4,6 +4,8 @@ import { subscriptionPlan } from '../config';
 import { useStore } from '../store';
 import { dateOffset, plans, services, specialists } from '../data';
 import { formatDate, fullDate, money, nextId, shortMoney } from '../domain';
+import { registrationFromForm } from '../registration';
+import RegistrationFields from './RegistrationFields';
 import {
   Confirm,
   Empty,
@@ -623,10 +625,34 @@ export function Works() {
 }
 
 const stages = ['Prospecção', 'Proposta', 'Negociação', 'Fechado'];
+function ProspectContactDetails({ contact }) {
+  const fields = [
+    ['Razão social', contact.legalName],
+    ['CNPJ', contact.cnpj],
+    ['Telefone', contact.phone],
+    ['Telefone adicional', contact.alternatePhone],
+    ['E-mail', contact.email],
+    ['Endereço', contact.address],
+    ['Município', [contact.city, contact.state].filter(Boolean).join(' · ')],
+    ['Atividade', [contact.cnae, contact.activity].filter(Boolean).join(' · ')],
+  ];
+  return (
+    <dl className="prospect-contact-details">
+      {fields
+        .filter(([, value]) => value)
+        .map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
 export function Commercial() {
   const { data, update, notify } = useStore();
   const [edit, setEdit] = useState(null);
-  const [work, setWork] = useState(null);
+  const [details, setDetails] = useState(null);
   const [query, setQuery] = useState('');
   const [remove, setRemove] = useState(null);
   const visibleLeads = data.leads.filter(
@@ -737,7 +763,9 @@ export function Commercial() {
                   </div>
                   <h3>{l.name}</h3>
                   <strong className="lead-value">
-                    {!l.value && l.workDetails ? 'A definir' : money(l.value)}
+                    {!l.value && (l.workDetails || l.prospectContact)
+                      ? 'A definir'
+                      : money(l.value)}
                   </strong>
                   {l.contact && (
                     <span className="lead-contact">
@@ -745,9 +773,10 @@ export function Commercial() {
                       {l.contact}
                     </span>
                   )}
-                  {l.workDetails && (
-                    <button className="text-link" type="button" onClick={() => setWork(l)}>
-                      <Icon name="HardHat" size={15} /> Detalhes da obra
+                  {(l.workDetails || l.prospectContact) && (
+                    <button className="text-link" type="button" onClick={() => setDetails(l)}>
+                      <Icon name={l.workDetails ? 'HardHat' : 'Building2'} size={15} />
+                      {l.workDetails ? 'Detalhes da obra' : 'Detalhes do contato'}
                     </button>
                   )}
                   <div className="lead-footer">
@@ -807,22 +836,22 @@ export function Commercial() {
                   name="name"
                   defaultValue={edit.name}
                   minLength={4}
-                  maxLength={100}
+                  maxLength={120}
                   required
                 />
               </label>
               <div className="form-row">
                 <label>
                   Empresa
-                  <input name="company" defaultValue={edit.company} maxLength={100} required />
+                  <input name="company" defaultValue={edit.company} maxLength={120} required />
                 </label>
                 <label>
                   Contato
                   <input
                     name="contact"
                     defaultValue={edit.contact}
-                    maxLength={80}
-                    required={!edit.workDetails}
+                    maxLength={120}
+                    required={!edit.workDetails && !edit.prospectContact}
                   />
                 </label>
               </div>
@@ -832,7 +861,7 @@ export function Commercial() {
                   <input
                     name="value"
                     type="number"
-                    min={edit.workDetails ? 0 : 1}
+                    min={edit.workDetails || edit.prospectContact ? 0 : 1}
                     max="1000000000"
                     step="0.01"
                     defaultValue={edit.value}
@@ -862,31 +891,40 @@ export function Commercial() {
           </form>
         </Modal>
       )}
-      {work && (
-        <Modal title={work.name} subtitle={work.company} onClose={() => setWork(null)}>
+      {details && (
+        <Modal title={details.name} subtitle={details.company} onClose={() => setDetails(null)}>
           <div className="modal-body">
-            <p className="muted">Obra encaminhada pela Vereda</p>
-            {work.workDetails.location && (
+            <p className="muted">
+              {details.workDetails
+                ? 'Obra encaminhada pela Vereda'
+                : 'Contato encaminhado pela Vereda'}
+            </p>
+            {details.workDetails?.location && (
               <p>
                 <strong>Local da obra</strong>
                 <br />
-                {work.workDetails.location}
+                {details.workDetails.location}
               </p>
             )}
-            {work.workDetails.notes && <p className="preserve-lines">{work.workDetails.notes}</p>}
-            {work.workDetails.sourceUrl && (
+            {details.workDetails?.notes && (
+              <p className="preserve-lines">{details.workDetails.notes}</p>
+            )}
+            {details.workDetails?.sourceUrl && (
               <a
                 className="text-link"
-                href={work.workDetails.sourceUrl}
+                href={details.workDetails.sourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 Consultar fonte <Icon name="ArrowUpRight" size={16} />
               </a>
             )}
+            {details.prospectContact && (
+              <ProspectContactDetails contact={details.prospectContact} />
+            )}
           </div>
           <div className="modal-footer">
-            <button className="btn btn-secondary" type="button" onClick={() => setWork(null)}>
+            <button className="btn btn-secondary" type="button" onClick={() => setDetails(null)}>
               Fechar
             </button>
           </div>
@@ -914,11 +952,12 @@ export function Commercial() {
 
 function CompanyFields({ company = {}, admin = false }) {
   const { mode } = useStore();
+  const individual = company.personType === 'PF';
   return (
     <>
       <div className="form-row">
         <label>
-          Razão social
+          {individual ? 'Nome completo' : 'Razão social'}
           <input name="name" defaultValue={company.name} required minLength={3} maxLength={120} />
         </label>
         <label>
@@ -934,13 +973,14 @@ function CompanyFields({ company = {}, admin = false }) {
       </div>
       <div className="form-row">
         <label>
-          {mode === 'neon' ? 'CNPJ' : 'CNPJ demonstrativo'}
+          {individual ? 'CPF' : mode === 'neon' ? 'CNPJ' : 'CNPJ demonstrativo'}
           <input
-            name="cnpj"
-            defaultValue={company.cnpj}
-            required
-            pattern="[0-9]{14}|[0-9]{2}\.[0-9]{3}\.[0-9]{3}/[0-9]{4}-[0-9]{2}"
-            title="Informe 14 dígitos, com ou sem pontuação"
+            name={individual ? undefined : 'cnpj'}
+            defaultValue={
+              individual ? `***.***.***-${company.cpf?.slice(-2) || '**'}` : company.cnpj
+            }
+            readOnly={individual}
+            required={!individual}
             maxLength={18}
           />
         </label>
@@ -1024,7 +1064,39 @@ function CompanyFields({ company = {}, admin = false }) {
   );
 }
 export function Company() {
-  const { data, update, notify, mode } = useStore();
+  const { data, update, notify, mode, completeRegistration } = useStore();
+  const [savingRegistration, setSavingRegistration] = useState(false);
+  if (mode === 'neon' && !data.company.personType && !data.company.cnpj)
+    return (
+      <>
+        <PageTitle
+          title="Minha empresa"
+          subtitle="Complete seu cadastro para contratar a mensalidade."
+        />
+        <form
+          className="panel form-panel"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setSavingRegistration(true);
+            try {
+              await completeRegistration(registrationFromForm(new FormData(event.currentTarget)));
+              notify('Cadastro concluído.');
+            } catch (error) {
+              notify(error.message, 'error');
+            } finally {
+              setSavingRegistration(false);
+            }
+          }}
+        >
+          <RegistrationFields />
+          <div className="form-footer">
+            <button className="btn btn-primary" disabled={savingRegistration}>
+              {savingRegistration ? 'Salvando…' : 'Salvar cadastro'}
+            </button>
+          </div>
+        </form>
+      </>
+    );
   return (
     <>
       <PageTitle
@@ -1037,7 +1109,10 @@ export function Company() {
           onSubmit={(e) => {
             e.preventDefault();
             const form = Object.fromEntries(new FormData(e.currentTarget));
-            if (form.cnpj.replace(/\D/g, '').length !== 14) {
+            if (
+              data.company.personType !== 'PF' &&
+              form.cnpj.replace(/[^0-9A-Za-z]/g, '').length !== 14
+            ) {
               notify('Informe um CNPJ com 14 dígitos.', 'error');
               return;
             }
@@ -1200,7 +1275,10 @@ export function Companies() {
             onSubmit={(e) => {
               e.preventDefault();
               const values = Object.fromEntries(new FormData(e.currentTarget));
-              if (values.cnpj.replace(/\D/g, '').length !== 14) {
+              if (
+                edit.personType !== 'PF' &&
+                values.cnpj.replace(/[^0-9A-Za-z]/g, '').length !== 14
+              ) {
                 notify('Informe 14 dígitos para o CNPJ.', 'error');
                 return;
               }

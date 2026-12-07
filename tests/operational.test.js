@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateRequestChange } from '../server/operational-model.js';
 import { decodeUpload } from '../server/storage.js';
+import { app } from '../server/app.js';
 const actor = { role: 'cliente', name: 'Cliente' };
 const original = {
   company: 'c1',
@@ -54,4 +55,54 @@ test('Upload valida conteúdo, tamanho e extensão antes de enviar ao R2', () =>
     decodeUpload({ name: 'falso.pdf', dataUrl: 'data:application/pdf;base64,b2s=' }),
   );
   assert.throws(() => decodeUpload({ name: 'pagina.html', dataUrl: 'data:text/html;base64,b2s=' }));
+});
+
+test('Recuperação de senha é opt-in e usa o endereço de retorno do Jarne', async (t) => {
+  const origin = 'https://jarne.example.com';
+  const env = process.env;
+  process.env = {
+    ...env,
+    AUTH_PASSWORD_RESET_ENABLED: 'false',
+    APP_ORIGIN: origin,
+    ALLOWED_ORIGINS: origin,
+    NEON_AUTH_BASE_URL: 'https://auth.example.com/neondb/auth',
+    NEON_AUTH_COOKIE_SECRET: 'local-test-cookie-secret-at-least-32-characters',
+  };
+  t.after(() => {
+    process.env = env;
+  });
+  const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json({ status: true }));
+  const post = (path, body, requestOrigin = origin) =>
+    app.request(`/api/auth/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: requestOrigin },
+      body: JSON.stringify(body),
+    });
+  const email = 'test@example.com';
+  assert.equal((await post('request-password-reset', { email })).status, 404);
+  assert.deepEqual(await (await app.request('/api/auth/features')).json(), {
+    passwordRecovery: false,
+  });
+  process.env.AUTH_PASSWORD_RESET_ENABLED = 'true';
+  assert.deepEqual(await (await app.request('/api/auth/features')).json(), {
+    passwordRecovery: true,
+  });
+  assert.equal(
+    (await post('request-password-reset', { email }, 'https://other.example.com')).status,
+    403,
+  );
+  assert.equal(
+    (await post('request-password-reset', { email, redirectTo: 'https://other.example.com' }))
+      .status,
+    422,
+  );
+  assert.equal((await post('reset-password', { token: 'test', newPassword: 'short' })).status, 422);
+  assert.equal(upstream.mock.callCount(), 0);
+  assert.equal((await post('request-password-reset', { email })).status, 200);
+  const [url, init] = upstream.mock.calls[0].arguments;
+  assert.equal(String(url), 'https://auth.example.com/neondb/auth/request-password-reset');
+  assert.deepEqual(JSON.parse(await new Response(init.body).text()), {
+    email,
+    redirectTo: `${origin}/auth/reset-password`,
+  });
 });

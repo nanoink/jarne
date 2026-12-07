@@ -10,6 +10,14 @@ NEON_AUTH_BASE_URL=
 NEON_AUTH_JWKS_URL=
 # Gerado localmente por npm run neon:sync-env; nao e a chave administrativa Neon.
 NEON_AUTH_COOKIE_SECRET=
+AUTH_PASSWORD_RESET_ENABLED=false
+
+# Asaas mensalidades. As credenciais ficam no servidor.
+ASAAS_ENVIRONMENT=sandbox
+ASAAS_API_KEY=
+ASAAS_WEBHOOK_TOKEN=
+PROSPECT_API_KEY=
+PROSPECTING_OWNER_EMAIL=
 
 # Conexao POOLED do papel limitado vereda_runtime. Nunca usar neondb_owner.
 # Gerada por npm run neon:runtime apos as migrations.

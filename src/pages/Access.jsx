@@ -4,6 +4,10 @@ import { api } from '../live-store';
 import { useStore } from '../store';
 import { services } from '../data';
 import { Brand, Empty, PageTitle, Modal } from '../components';
+import RegistrationFields from './RegistrationFields';
+import { registrationFromForm } from '../registration';
+
+const roleLabel = { cliente: 'Empresa', prestador: 'Prestador', admin: 'Administrador' };
 
 export default function Access() {
   const { data, notify } = useStore();
@@ -112,7 +116,7 @@ export default function Access() {
                 }}
               >
                 <span>
-                  {i.email} · {i.role}
+                  {i.email || 'Link aberto'} · {roleLabel[i.role]}
                   <small style={{ display: 'block' }}>
                     {i.acceptedAt
                       ? 'Aceito'
@@ -157,6 +161,8 @@ export default function Access() {
               e.preventDefault();
               setBusy(true);
               const f = Object.fromEntries(new FormData(e.currentTarget));
+              for (const field of ['email', 'organizationId'])
+                if (!f[field]?.trim()) delete f[field];
               if (role !== 'prestador') {
                 delete f.service;
                 delete f.title;
@@ -202,28 +208,24 @@ export default function Access() {
               ) : (
                 <>
                   <label>
-                    E-mail
-                    <input name="email" type="email" required maxLength={320} />
-                  </label>
-                  <label>
-                    Nome
-                    <input name="name" maxLength={120} />
-                  </label>
-                  <label>
                     Perfil
                     <select name="role" value={role} onChange={(e) => setRole(e.target.value)}>
                       <option value="cliente">Empresa</option>
-                      <option value="prestador">Especialista</option>
+                      <option value="prestador">Prestador</option>
                       <option value="admin">Administrador</option>
                     </select>
+                  </label>
+                  <label>
+                    {role === 'admin' ? 'E-mail' : 'Restringir a um e-mail (opcional)'}
+                    <input name="email" type="email" required={role === 'admin'} maxLength={320} />
                   </label>
                   {role === 'cliente' && (
                     <label>
                       Empresa
-                      <select name="organizationId" required>
-                        <option value="">Selecione</option>
+                      <select name="organizationId">
+                        <option value="">Cadastrar nova empresa</option>
                         {[data.company, ...data.otherCompanies]
-                          .filter((c) => c.id)
+                          .filter((c) => c.id && c.active !== false)
                           .map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.shortName || c.name}
@@ -277,6 +279,7 @@ export function Invitation() {
     [error, setError] = useState(''),
     [signup, setSignup] = useState(true),
     [busy, setBusy] = useState(false);
+  const needsRegistration = invite?.role === 'cliente' && !invite.organization_name;
   useEffect(() => {
     if (mode !== 'neon') {
       switchMode('neon');
@@ -291,11 +294,18 @@ export function Invitation() {
     setBusy(true);
     setError('');
     try {
+      const f = new FormData(e.currentTarget);
+      const registration = needsRegistration ? registrationFromForm(f) : undefined;
       if (!user) {
-        const f = new FormData(e.currentTarget);
-        await login(invite.email, f.get('password'), signup ? f.get('name') : undefined, false);
+        const name = registration?.contact || registration?.name || f.get('name');
+        await login(
+          invite.email || f.get('email'),
+          f.get('password'),
+          signup ? name : undefined,
+          false,
+        );
       }
-      await acceptInvitation(token);
+      await acceptInvitation(token, registration);
       navigate('/', { replace: true });
     } catch (e) {
       setError(e.message);
@@ -316,9 +326,10 @@ export function Invitation() {
         {invite && (
           <>
             <p>
-              Convite para <strong>{invite.email}</strong>, perfil {invite.role}.
+              Perfil <strong>{roleLabel[invite.role]}</strong>
+              {invite.organization_name ? ` · ${invite.organization_name}` : ''}.
             </p>
-            {user && user.email.toLowerCase() !== invite.email.toLowerCase() ? (
+            {user && invite.email && user.email.toLowerCase() !== invite.email.toLowerCase() ? (
               <>
                 <p>Saia da conta atual para acessar com o e-mail convidado.</p>
                 <button className="btn btn-secondary" onClick={logout}>
@@ -327,9 +338,10 @@ export function Invitation() {
               </>
             ) : (
               <form onSubmit={submit}>
+                {needsRegistration && <RegistrationFields />}
                 {!user && (
                   <>
-                    {signup && (
+                    {signup && !needsRegistration && (
                       <label>
                         Seu nome
                         <input
@@ -343,7 +355,15 @@ export function Invitation() {
                     )}
                     <label>
                       E-mail
-                      <input type="email" value={invite.email} readOnly autoComplete="username" />
+                      <input
+                        name="email"
+                        type="email"
+                        defaultValue={invite.email || ''}
+                        readOnly={Boolean(invite.email)}
+                        required
+                        maxLength={320}
+                        autoComplete="username"
+                      />
                     </label>
                     <label>
                       {signup ? 'Crie sua senha' : 'Senha'}

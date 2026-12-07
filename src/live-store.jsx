@@ -96,6 +96,7 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
   const [data, setData] = useState(null),
     [user, setUser] = useState(null),
     [role, setRole] = useState(null);
+  const [capabilities, setCapabilities] = useState({});
   const [loading, setLoading] = useState(true),
     [loadError, setLoadError] = useState(''),
     [saveStatus, setSaveStatus] = useState('saved'),
@@ -119,6 +120,7 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
     setData(state.current);
     setUser(result.user);
     setRole(result.role);
+    setCapabilities(result.capabilities || {});
   }
   async function refresh() {
     if (queue.current.length || inFlight.current || refreshing.current) return;
@@ -254,6 +256,7 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
       if (r.error) throw new Error('Falha ao sair.');
       setUser(null);
       setRole(null);
+      setCapabilities({});
       setData(null);
       state.current = null;
       return true;
@@ -286,6 +289,7 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
         data,
         user,
         role,
+        capabilities,
         loading,
         loadError,
         bootstrap,
@@ -315,9 +319,14 @@ export function LiveStoreProvider({ Context, children, switchMode }) {
           generation.current++;
           applyView(result);
         },
-        acceptInvitation: async (token) => {
+        completeRegistration: async (registration) => {
+          applyView(await api('registration', 'POST', registration));
+        },
+        acceptInvitation: async (token, registration) => {
           await flush();
-          applyView(await api(`invitations/${token}/accept`, 'POST', {}));
+          applyView(
+            await api(`invitations/${token}/accept`, 'POST', registration ? { registration } : {}),
+          );
         },
       }}
     >

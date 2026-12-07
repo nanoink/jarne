@@ -1,7 +1,8 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { withWorkspace } from './db.js';
-import { documents, records, invitations, audit } from './schema.js';
+import { documents, records, invitations, audit, organizations, memberships } from './schema.js';
+import { registrationPayload } from './registration.js';
 import {
   getActor,
   getOperationalView,
@@ -150,16 +151,57 @@ export function operationalRoutes(app) {
       ).rows[0];
       requireCondition(preview, 'Convite expirado ou já utilizado.', 422);
       requireCondition(
-        preview.email.toLowerCase() === user.email.toLowerCase(),
+        !preview.email || preview.email.toLowerCase() === user.email.toLowerCase(),
         'Entre com o e-mail indicado no convite.',
         403,
       );
+      const registration =
+        preview.role === 'cliente' && !preview.organization_name
+          ? registrationPayload(c.req.validData.registration, user.email)
+          : null;
       await tx.execute(
-        sql`select jarne_accept_invite(${hashToken(token)},${user.email},${user.name || user.email})`,
+        sql`select jarne_accept_registration_invite(${hashToken(token)},${user.email},${user.name || user.email},${registration ? JSON.stringify(registration) : null}::jsonb)`,
       );
       return getOperationalView(tx, user);
     });
     return c.json(result);
+  });
+  app.post('/api/registration', async (c) => {
+    const user = c.get('authUser');
+    const registration = registrationPayload(c.req.validData, user.email);
+    const view = await withWorkspace(user.id, async (tx) => {
+      const actor = await getActor(tx, user);
+      const [member] = await tx
+        .select()
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.userId, actor.userId),
+            eq(memberships.organizationId, actor.organizationId || ''),
+          ),
+        );
+      requireCondition(
+        actor.role === 'cliente' && member?.memberRole === 'owner',
+        'Cadastro reservado ao titular da conta.',
+      );
+      const [company] = await tx
+        .select()
+        .from(organizations)
+        .where(eq(organizations.id, actor.organizationId))
+        .for('update');
+      requireCondition(company, 'Empresa não encontrada.', 404);
+      if (!company.payload.personType && !company.payload.cnpj) {
+        await tx
+          .update(organizations)
+          .set({
+            payload: { ...company.payload, ...registration, id: company.id },
+            version: company.version + 1,
+          })
+          .where(eq(organizations.id, company.id));
+      }
+      return getOperationalView(tx, user);
+    });
+    return c.json(view);
   });
   app.get('/api/admin/access', async (c) =>
     c.json(

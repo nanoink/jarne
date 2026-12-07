@@ -61,3 +61,11 @@ npm run test:production
 ```
 
 O guia de acesso local está no arquivo ignorado `ops/exports/primeiro-acesso.html`; uma captura da tela administrativa está em `ops/exports/administrador-publicado.png`. Ambos são artefatos locais, não publicados.
+
+# Atualização de 06/12/2026
+
+Publicação `dpl_HhFvpNFTAsjM2N31cFoBjA9JAaTF` em `jarne.vercel.app`. A administração pode gerar convites de uso único para empresa ou prestador. O cadastro de empresa separa PF e PJ e valida CPF ou CNPJ. Em **Mensalidades**, a administração define um preço mensal por tipo. O cliente acompanha em **Minha mensalidade**. Cada contratação guarda o valor aceito para a recorrência.
+
+A migration `0005_registration_and_billing.sql` foi aplicada primeiro na branch `jarne-billing-validation` e depois em produção. Build, testes unitários, 17 testes de demonstração e a suíte de navegação em produção passaram. O teste isolado usou Postgres real e transporte Asaas simulado para validar preço, retomada do checkout, bloqueio de duplicatas, confirmação, recorrência, cancelamento e autenticação do webhook.
+
+Asaas ainda depende de credenciais e da validação com pagamento Sandbox. Os campos e o fluxo estão documentados no [guia do Asaas](asaas.md).

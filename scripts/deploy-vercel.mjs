@@ -29,11 +29,25 @@ const required = [
   'VITE_NEON_AUTH_URL',
   'VITE_API_BASE_URL',
 ];
-assert.deepEqual(
-  Object.keys(runtime).sort(),
-  required.slice().sort(),
+const optional = [
+  'AUTH_PASSWORD_RESET_ENABLED',
+  'ASAAS_ENVIRONMENT',
+  'ASAAS_API_KEY',
+  'ASAAS_WEBHOOK_TOKEN',
+  'PROSPECT_API_KEY',
+  'PROSPECTING_OWNER_EMAIL',
+];
+const allowed = [...required, ...optional];
+assert.ok(
+  Object.keys(runtime).every((key) => allowed.includes(key)),
   'Unexpected production env keys',
 );
+if (runtime.AUTH_PASSWORD_RESET_ENABLED !== undefined)
+  assert.ok(
+    ['true', 'false'].includes(runtime.AUTH_PASSWORD_RESET_ENABLED),
+    'Invalid password recovery flag',
+  );
+const configured = [...required, ...optional.filter((key) => Boolean(runtime[key]))];
 for (const key of required) assert.ok(runtime[key], `${key} missing`);
 assert.equal(runtime.APP_ORIGIN, pin.origin);
 assert.equal(runtime.ALLOWED_ORIGINS, pin.origin);
@@ -47,6 +61,9 @@ const privateKeys = [
   'NEON_AUTH_COOKIE_SECRET',
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
+  'ASAAS_API_KEY',
+  'ASAAS_WEBHOOK_TOKEN',
+  'PROSPECT_API_KEY',
 ];
 async function request(path, method = 'GET', body) {
   const response = await fetch(
@@ -98,7 +115,7 @@ if (process.argv.includes('--configure')) {
   const result = await request(
     `/v10/projects/${pin.projectId}/env?upsert=true`,
     'POST',
-    required.map((key) => ({
+    configured.map((key) => ({
       key,
       value: runtime[key],
       type: privateKeys.includes(key) ? 'sensitive' : 'plain',
@@ -107,7 +124,7 @@ if (process.argv.includes('--configure')) {
   );
   assert.equal(result.failed?.length || 0, 0, 'Some variables were rejected');
   const verified = await request(`/v9/projects/${pin.projectId}/env`);
-  for (const key of required)
+  for (const key of configured)
     assert.ok(
       verified.envs.some((e) => e.key === key && e.target?.includes('production')),
       `${key} missing remotely`,
@@ -127,7 +144,7 @@ if (process.argv.includes('--configure')) {
     ),
   );
   console.log(
-    `Configured ${required.length} production variables; secrets are hidden. Node 24, Vite, same existing project.`,
+    `Configured ${configured.length} production variables; secrets are hidden. Node 24, Vite, same existing project.`,
   );
 }
 if (process.argv.includes('--publish')) {

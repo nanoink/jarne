@@ -36,6 +36,20 @@
       "when": 1795965089576,
       "tag": "0004_work_prospects",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796592000000,
+      "tag": "0005_registration_and_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796592000001,
+      "tag": "0006_client_prospecting",
+      "breakpoints": true
     }
   ]
 }

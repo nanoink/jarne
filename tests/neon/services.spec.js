@@ -1,11 +1,12 @@
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
-import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID, createHash } from 'node:crypto';
 import { readEnvFile } from '../../scripts/env-file.mjs';
+import { validTaxId } from '../../src/registration.js';
 const run = randomUUID(),
   password = `E2e!${randomUUID()}`,
   origin = process.env.NEON_TEST_ORIGIN || 'http://127.0.0.1:5174';
-const emails = ['customer', 'other', 'admin', 'provider', 'member'].map(
+const emails = ['customer', 'other', 'admin', 'provider', 'member', 'invited-company'].map(
   (r) => `jarne-e2e-${r}-${run}@example.com`,
 );
 let db;
@@ -38,7 +39,10 @@ test.afterAll(async () => {
     'delete from jarne_records where created_by=ANY($1::text[]) or organization_id=ANY($2::text[])',
     [users, orgs],
   );
-  await db.query('delete from jarne_invitations where email=ANY($1::text[])', [emails]);
+  await db.query(
+    'delete from jarne_invitations where email=ANY($1::text[]) or created_by=ANY($2::text[])',
+    [emails, users],
+  );
   await db.query('delete from jarne_audit where actor_id=ANY($1::text[])', [users]);
   await db.query('delete from jarne_partners where user_id=ANY($1::text[])', [users]);
   await db.query('delete from jarne_memberships where user_id=ANY($1::text[])', [users]);
@@ -75,15 +79,39 @@ async function changes(ctx, operations, status = 200) {
   expect(r.status()).toBe(status);
   return r.json();
 }
-async function signup(page, email) {
+function taxId(type) {
+  const length = type === 'PF' ? 9 : 12;
+  const prefix = Array.from({ length }, () => randomInt(0, 10)).join('');
+  for (let number = 0; number < 100; number++) {
+    const id = prefix + String(number).padStart(2, '0');
+    if (validTaxId(id, type)) return id;
+  }
+  throw new Error('Could not generate synthetic tax ID');
+}
+async function fillRegistration(page, type) {
+  await page
+    .getByRole('button', { name: type === 'PF' ? 'Pessoa física' : 'Pessoa jurídica', exact: true })
+    .click();
+  await page
+    .getByLabel(type === 'PF' ? 'Nome completo' : 'Razão social', { exact: true })
+    .fill('Pessoa de Teste');
+  if (type === 'PJ')
+    await page.getByLabel('Responsável', { exact: true }).fill('Responsável de Teste');
+  await page.getByLabel(type === 'PF' ? 'CPF' : 'CNPJ', { exact: true }).fill(taxId(type));
+  await page.getByLabel('Telefone', { exact: true }).fill('31999990000');
+  await page.getByLabel('Cidade', { exact: true }).fill('Belo Horizonte');
+  await page.locator('select[name=state]').selectOption('MG');
+}
+async function signup(page, email, type = 'PF') {
   await page.goto(`${origin}/login`);
   await page.getByRole('button', { name: 'Criar uma conta', exact: true }).click();
-  await page.getByLabel('Seu nome', { exact: true }).fill('Pessoa de Teste');
+  await fillRegistration(page, type);
   await page.getByLabel('E-mail', { exact: true }).fill(email);
   await page.getByLabel('Senha', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
   await expect(page.getByText('Alterações salvas', { exact: false })).toBeVisible();
   const view = await workspace(page.context());
+  expect(view.state.company.personType).toBe(type);
   userIds.push(view.user.id);
   orgIds.push(view.user.company);
   return view;
@@ -113,7 +141,7 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
     ).rowCount,
   ).toBe(1);
   const other = await browser.newContext({ baseURL: origin });
-  await signup(await other.newPage(), emails[1]);
+  await signup(await other.newPage(), emails[1], 'PJ');
   expect((await workspace(other)).state.leads).toHaveLength(0);
   console.log('PASS: real signup, UI persistence in normalized Postgres, and company isolation.');
   const token = randomBytes(32).toString('hex'),
@@ -135,6 +163,8 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   const av = await workspace(admin);
   userIds.push(av.user.id);
   expect(av.role).toBe('admin');
+  expect(av.capabilities.clientProspecting).toBe(false);
+  expect((await admin.request.get(`${origin}/api/admin/client-prospecting`)).status()).toBe(403);
   expect(
     (
       await admin.request.post(`${origin}/api/invitations/${token}/accept`, {
@@ -161,7 +191,7 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
     .getByRole('combobox', { name: 'Empresa cliente', exact: true })
     .selectOption(first.user.company);
   await adminPage.getByRole('button', { name: 'Confirmar repasse', exact: true }).click();
-  await expect(workRow).toContainText('Minha empresa');
+  await expect(workRow).toContainText(first.state.company.shortName);
   const adminWork = (await workspace(admin)).state.workProspects.find(
     (work) => work.name === workName,
   );
@@ -198,7 +228,7 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   );
   const invitation = await admin.request.post(`${origin}/api/admin/invitations`, {
     headers: { origin },
-    data: { email: emails[3], role: 'prestador', service: 'engenharia', title: 'Engenheiro' },
+    data: { role: 'prestador', service: 'engenharia', title: 'Engenheiro' },
   });
   expect(invitation.status()).toBe(201);
   const providerInvite = await invitation.json();
@@ -206,6 +236,7 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
     pp = await provider.newPage();
   await pp.goto(providerInvite.url);
   await pp.getByLabel('Seu nome', { exact: true }).fill('Prestador Teste');
+  await pp.getByLabel('E-mail', { exact: true }).fill(emails[3]);
   await pp.getByLabel('Crie sua senha', { exact: true }).fill(password);
   await pp.getByRole('button', { name: 'Criar conta e aceitar', exact: true }).click();
   await expect(pp.getByText('Alterações salvas', { exact: false })).toBeVisible();
@@ -215,10 +246,41 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   const memberInvite = await (
     await admin.request.post(`${origin}/api/admin/invitations`, {
       headers: { origin },
-      data: { email: emails[1], role: 'cliente', organizationId: first.user.company },
+      data: { email: emails[4], role: 'cliente', organizationId: first.user.company },
     })
   ).json();
   const memberToken = memberInvite.url.split('/').at(-1);
+  const companyInviteResponse = await admin.request.post(`${origin}/api/admin/invitations`, {
+    headers: { origin },
+    data: { role: 'cliente' },
+  });
+  expect(companyInviteResponse.status()).toBe(201);
+  const invited = await browser.newContext({ baseURL: origin });
+  const invitedPage = await invited.newPage();
+  await invitedPage.goto((await companyInviteResponse.json()).url);
+  await fillRegistration(invitedPage, 'PJ');
+  await invitedPage.getByLabel('E-mail', { exact: true }).fill(emails[5]);
+  await invitedPage.getByLabel('Crie sua senha', { exact: true }).fill(password);
+  await invitedPage.getByRole('button', { name: 'Criar conta e aceitar', exact: true }).click();
+  await expect(invitedPage.getByText('Alterações salvas', { exact: false })).toBeVisible();
+  const invitedView = await workspace(invited);
+  expect(invitedView.role).toBe('cliente');
+  expect(invitedView.state.company.personType).toBe('PJ');
+  await invitedPage.getByRole('link', { name: 'Minha mensalidade', exact: true }).click();
+  await expect(invitedPage.getByRole('heading', { name: 'Mensalidade Vereda' })).toBeVisible();
+  expect(
+    (
+      await invited.request.put(`${origin}/api/admin/billing/monthly`, {
+        headers: { origin },
+        data: { PF: 9900, PJ: 14900 },
+      })
+    ).status(),
+  ).toBe(403);
+  await adminPage.getByRole('link', { name: 'Mensalidades', exact: true }).click();
+  await expect(
+    adminPage.getByRole('button', { name: 'Salvar valores', exact: true }),
+  ).toBeVisible();
+  await invited.close();
   expect(
     (
       await page.request.post(`${origin}/api/invitations/${memberToken}/accept`, {
@@ -364,26 +426,25 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   expect(
     page.getByRole('navigation').getByRole('link', { name: 'Financeiro', exact: true }),
   ).toHaveCount(0);
-  expect(
-    (
-      await page.request.post(`${origin}/api/auth/request-password-reset`, {
-        headers: { origin },
-        data: { email: emails[0] },
-      })
-    ).status(),
-  ).toBe(404);
+  const features = await page.request.get(`${origin}/api/auth/features`);
+  const passwordRecovery = features.ok() && (await features.json()).passwordRecovery;
+  const recoveryAttempt = await page.request.post(`${origin}/api/auth/request-password-reset`, {
+    headers: { origin },
+    data: { email: 'invalid-address' },
+  });
+  expect(recoveryAttempt.status()).toBe(passwordRecovery ? 422 : 404);
   console.log(
-    'PASS: assignment, proposal, acceptance without payment, execution, delivery, approval and rating. Emails disabled.',
+    'PASS: assignment, proposal, acceptance without payment, execution, delivery, approval and rating. Recovery availability checked without sending email.',
   );
-  expect(
-    (
-      await other.request.post(`${origin}/api/invitations/${memberToken}/accept`, {
-        headers: { origin },
-        data: {},
-      })
-    ).status(),
-  ).toBe(200);
-  expect((await workspace(other)).state.requests.some((r) => r.id === id)).toBe(true);
+  const member = await browser.newContext({ baseURL: origin });
+  const memberPage = await member.newPage();
+  await memberPage.goto(memberInvite.url);
+  await memberPage.getByLabel('Seu nome', { exact: true }).fill('Membro Teste');
+  await memberPage.getByLabel('Crie sua senha', { exact: true }).fill(password);
+  await memberPage.getByRole('button', { name: 'Criar conta e aceitar', exact: true }).click();
+  await expect(memberPage.getByText('Alterações salvas', { exact: false })).toBeVisible();
+  expect((await workspace(member)).state.requests.some((r) => r.id === id)).toBe(true);
+  await member.close();
   console.log('PASS: invited team member shares the correct company records.');
   // Real limited PostgreSQL role also enforces tenancy without API filters.
   const runtime = await readEnvFile(
