@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { states } from '../src/registration.js';
 import { withWorkspace } from './db.js';
@@ -21,6 +21,8 @@ import {
 
 const endpoint = 'https://prospect.digitei.com.br/api/leads/buscar';
 const route = '/api/admin/client-prospecting';
+const historyPageSize = 20;
+const activeCompany = sql`${organizations.payload}->>'active' IS DISTINCT FROM 'false'`;
 const cnae = z
   .string()
   .trim()
@@ -190,6 +192,49 @@ const searchFields = {
   createdAt: clientProspectSearches.createdAt,
 };
 
+async function searchHistory(tx, ownerId, before) {
+  const searches = clientProspectSearches;
+  const owned = eq(searches.ownerId, ownerId);
+  let older;
+  if (before) {
+    const [cursor] = await tx
+      .select({
+        createdAt: sql`to_char(${searches.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      })
+      .from(searches)
+      .where(and(owned, eq(searches.id, before)));
+    requireCondition(cursor, 'Esta parte do histórico não foi encontrada.', 404);
+    const timestamp = sql`${cursor.createdAt}::timestamptz`;
+    older = or(
+      lt(searches.createdAt, timestamp),
+      and(eq(searches.createdAt, timestamp), lt(searches.id, before)),
+    );
+  }
+  const page = await tx
+    .select(searchFields)
+    .from(searches)
+    .where(and(owned, older))
+    .orderBy(desc(searches.createdAt), desc(searches.id))
+    .limit(historyPageSize + 1);
+  return {
+    searches: page.slice(0, historyPageSize),
+    nextCursor: page.length > historyPageSize ? page[historyPageSize - 1].id : null,
+  };
+}
+
+async function recipientCompanies(tx) {
+  const name = sql`COALESCE(NULLIF(${organizations.payload}->>'shortName', ''), NULLIF(${organizations.payload}->>'name', ''), 'Empresa')`;
+  return tx
+    .select({
+      id: organizations.id,
+      name,
+      city: sql`COALESCE(${organizations.payload}->>'city', '')`,
+    })
+    .from(organizations)
+    .where(activeCompany)
+    .orderBy(sql`lower(${name})`, organizations.id);
+}
+
 async function loadSearch(tx, ownerId, id) {
   const [search] = await tx
     .select({ ...searchFields, leads: clientProspectSearches.leads })
@@ -211,12 +256,7 @@ async function distribute(tx, ownerId, search, input) {
   const activeCompanies = await tx
     .select({ id: organizations.id })
     .from(organizations)
-    .where(
-      and(
-        inArray(organizations.id, recipients),
-        sql`${organizations.payload}->>'active' IS DISTINCT FROM 'false'`,
-      ),
-    )
+    .where(and(inArray(organizations.id, recipients), activeCompany))
     .orderBy(organizations.id)
     .for('share');
   requireCondition(
@@ -281,12 +321,8 @@ export function clientProspectingRoutes(app) {
     c.json(
       await withProspecting(c, async (tx, ownerId) => ({
         configured: Boolean(process.env.PROSPECT_API_KEY?.trim()),
-        searches: await tx
-          .select(searchFields)
-          .from(clientProspectSearches)
-          .where(eq(clientProspectSearches.ownerId, ownerId))
-          .orderBy(desc(clientProspectSearches.createdAt))
-          .limit(20),
+        ...(await searchHistory(tx, ownerId, c.req.query('before'))),
+        companies: await recipientCompanies(tx),
       })),
     ),
   );

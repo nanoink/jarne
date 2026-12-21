@@ -149,13 +149,40 @@ test('Robô restrito ao Jarne repassa contatos a duas empresas sem duplicar ou v
     await page.getByRole('combobox', { name: 'UF', exact: true }).selectOption('SP');
     await page.getByRole('button', { name: 'Buscar empresas' }).click();
     await expect(page.getByRole('heading', { name: '1 empresa encontrada' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Repassar 1 contato' })).toBeEnabled();
+    await expect(
+      page.getByRole('checkbox', { name: 'Selecionar todos os contatos' }),
+    ).toBeChecked();
     expect(providerCalls).toBe(1);
     const history = await (await request(apiPath, 'owner')).json();
     const id = history.searches[0].id;
     const search = await (await request(`${apiPath}/${id}`, 'owner')).json();
     expect(JSON.stringify(search)).not.toContain('Campo privado do provedor');
     expect((await request(`${apiPath}/${id}`, 'admin')).status).toBe(403);
-    const repass = `${apiPath}/${id}/distribute`;
+    // Store multiple historical searches with the same timestamp to exercise stable pagination.
+    const oldIds = Array.from(
+      { length: 22 },
+      () => `PS-${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+    );
+    await db.query(
+      `INSERT INTO jarne_client_prospect_searches (id,owner_id,filters,leads,total,result_count,created_at)
+       SELECT saved.id,s.owner_id,s.filters,s.leads,s.total,s.result_count,s.created_at - interval '1.000001 seconds'
+       FROM jarne_client_prospect_searches s CROSS JOIN unnest($1::text[]) AS saved(id)
+       WHERE s.id=$2`,
+      [oldIds, id],
+    );
+    const firstPage = await (await request(apiPath, 'owner')).json();
+    const olderPage = await (
+      await request(`${apiPath}?before=${firstPage.nextCursor}`, 'owner')
+    ).json();
+    expect(firstPage.searches).toHaveLength(20);
+    expect(olderPage.searches).toHaveLength(3);
+    expect(olderPage.nextCursor).toBeNull();
+    expect(new Set([...firstPage.searches, ...olderPage.searches].map((item) => item.id))).toEqual(
+      new Set([id, ...oldIds]),
+    );
+    const historicalId = olderPage.searches[0].id;
+    const repass = `${apiPath}/${historicalId}/distribute`;
     const payload = JSON.stringify({
       leadKeys: search.leads.map((lead) => lead.key),
       organizationIds: [orgs.first, orgs.second],
@@ -176,9 +203,14 @@ test('Robô restrito ao Jarne repassa contatos a duas empresas sem duplicar ou v
     ).toBe(422);
 
     await page.reload();
-    await page.getByRole('combobox', { name: 'Buscas recentes', exact: true }).selectOption(id);
+    await page.getByRole('button', { name: 'Carregar buscas anteriores' }).click();
+    await page
+      .getByRole('combobox', { name: 'Histórico de buscas', exact: true })
+      .selectOption(historicalId);
+    await expect(
+      page.getByRole('checkbox', { name: 'Selecionar todos os contatos' }),
+    ).toBeChecked();
     await page.screenshot({ path: testInfo.outputPath('robo-prospeccao.png'), fullPage: true });
-    await page.getByRole('checkbox', { name: 'Selecionar todos os contatos' }).check();
     await page.getByRole('button', { name: 'Repassar 1 contato' }).click();
     await page.getByRole('checkbox', { name: /Destino Alfa/ }).check();
     await page.getByRole('checkbox', { name: /Destino Beta/ }).check();

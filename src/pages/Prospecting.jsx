@@ -19,7 +19,7 @@ const stages = ['Prospecção', 'Demonstração', 'Negociação', 'Cliente conqu
 const sources = ['Prospecção ativa', 'Indicação', 'Site', 'Evento', 'Redes sociais', 'Outro'];
 
 export default function Prospecting() {
-  const { data, update, notify } = useStore();
+  const { data, update, notify, capabilities } = useStore();
   const [query, setQuery] = useState('');
   const [source, setSource] = useState('');
   const [edit, setEdit] = useState(null);
@@ -70,6 +70,12 @@ export default function Prospecting() {
         title="Prospecção de clientes"
         subtitle="Organize os contatos e acompanhe a chegada de novas empresas à Vereda."
       >
+        {capabilities?.clientProspecting && (
+          <Link className="btn btn-secondary" to="/robo-prospeccao">
+            <Icon name="Sparkles" size={18} />
+            Buscar com IA e repassar
+          </Link>
+        )}
         <button
           className="btn btn-secondary"
           onClick={() =>

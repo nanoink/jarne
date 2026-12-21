@@ -6132,6 +6132,12 @@ th {
 .client-prospecting-results p {
   margin-top: 4px;
 }
+.client-prospecting-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
 .client-prospecting-table input[type='checkbox'] {
   width: 16px;
   min-height: 16px;
@@ -6156,6 +6162,9 @@ th {
 .client-prospecting-receipt ul {
   padding-left: 18px;
   margin: 6px 0 0;
+}
+.client-prospecting-receipt p {
+  margin-top: 6px;
 }
 .prospect-contact-details {
   display: grid;

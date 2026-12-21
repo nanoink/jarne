@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Empty, Icon, Modal, PageTitle } from '../components';
 import { api } from '../live-store';
 import { states } from '../registration';
-import { useStore } from '../store';
 
 const route = 'admin/client-prospecting';
 const formatSearchDate = new Intl.DateTimeFormat('pt-BR', {
@@ -17,27 +17,33 @@ const label = (filters) =>
   ].join(' — ');
 const toggle = (list, value) =>
   list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+const normalized = (value) =>
+  value
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLocaleLowerCase('pt-BR');
 
 export default function ClientProspecting() {
-  const { data } = useStore();
   const [term, setTerm] = useState('segmento');
   const [location, setLocation] = useState('municipio');
   const [history, setHistory] = useState(null);
   const [search, setSearch] = useState(null);
   const [selected, setSelected] = useState([]);
   const [recipients, setRecipients] = useState(null);
+  const [recipientQuery, setRecipientQuery] = useState('');
   const [deliveries, setDeliveries] = useState([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [sendError, setSendError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const companies = [data.company, ...data.otherCompanies].filter(
-    (company) => company.id && company.active !== false,
+  const companies = history?.companies || [];
+  const query = normalized(recipientQuery.trim());
+  const visibleCompanies = companies.filter((company) =>
+    normalized(`${company.name} ${company.city || ''}`).includes(query),
   );
-  const companyName = (id) => {
-    const company = companies.find((item) => item.id === id);
-    return company?.shortName || company?.name || 'Empresa';
-  };
+  const companyName = (id) => companies.find((item) => item.id === id)?.name || 'Empresa';
+  const allSelected = Boolean(search?.leads.length && selected.length === search.leads.length);
+  const contactCount = `${selected.length} ${selected.length === 1 ? 'contato' : 'contatos'}`;
 
   useEffect(() => {
     let mounted = true;
@@ -55,7 +61,7 @@ export default function ClientProspecting() {
 
   function showSearch(result) {
     setSearch(result);
-    setSelected([]);
+    setSelected(result.leads.map((item) => item.key));
     setDeliveries([]);
   }
 
@@ -87,7 +93,7 @@ export default function ClientProspecting() {
       const { leads, ...metadata } = result;
       setHistory((current) => ({
         ...current,
-        searches: [metadata, ...current.searches].slice(0, 20),
+        searches: [metadata, ...current.searches],
       }));
       showSearch({ ...metadata, leads });
     } catch (failure) {
@@ -110,6 +116,29 @@ export default function ClientProspecting() {
     }
   }
 
+  async function loadOlderSearches() {
+    setBusy('history-page');
+    setError('');
+    try {
+      const result = await api(`${route}?before=${encodeURIComponent(history.nextCursor)}`);
+      setHistory((current) => {
+        const existing = new Set(current.searches.map((item) => item.id));
+        return {
+          ...current,
+          ...result,
+          searches: [
+            ...current.searches,
+            ...result.searches.filter((item) => !existing.has(item.id)),
+          ],
+        };
+      });
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function send(event) {
     event.preventDefault();
     if (!recipients.length || !selected.length) return;
@@ -122,7 +151,6 @@ export default function ClientProspecting() {
       });
       setDeliveries(result.deliveries);
       setRecipients(null);
-      setSelected([]);
     } catch (failure) {
       setSendError(failure.message);
     } finally {
@@ -271,7 +299,7 @@ export default function ClientProspecting() {
         )}
         {history?.searches.length > 0 && (
           <label className="client-prospecting-history">
-            Buscas recentes
+            Histórico de buscas
             <select
               value={search?.id || ''}
               onChange={(event) => openSearch(event.target.value)}
@@ -288,6 +316,18 @@ export default function ClientProspecting() {
               ))}
             </select>
           </label>
+        )}
+        {history?.nextCursor && (
+          <div>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={loadOlderSearches}
+            >
+              {busy === 'history-page' ? 'Carregando histórico…' : 'Carregar buscas anteriores'}
+            </button>
+          </div>
         )}
         {busy === 'history' && (
           <p role="status" className="muted">
@@ -314,11 +354,12 @@ export default function ClientProspecting() {
                 disabled={Boolean(busy) || !selected.length || !companies.length}
                 onClick={() => {
                   setSendError('');
+                  setRecipientQuery('');
                   setRecipients([]);
                 }}
               >
-                <Icon name="Send" size={17} /> Repassar {selected.length || ''}{' '}
-                {selected.length === 1 ? 'contato' : 'contatos'}
+                <Icon name="Send" size={17} /> Repassar{' '}
+                {selected.length ? contactCount : 'contatos'}
               </button>
             )}
           </div>
@@ -335,10 +376,33 @@ export default function ClientProspecting() {
                   </li>
                 ))}
               </ul>
+              <p>
+                Os contatos ficam em Gestão comercial → Prospecção para as empresas destinatárias.
+              </p>
             </div>
           )}
           {search.count > 0 && !companies.length && (
-            <p className="muted">Cadastre uma empresa ativa para repassar contatos.</p>
+            <p className="muted">
+              Cadastre uma empresa ativa para repassar contatos.{' '}
+              <Link className="text-link" to="/empresas">
+                Abrir empresas
+              </Link>
+            </p>
+          )}
+          {search.count > 0 && (
+            <div className="client-prospecting-selection">
+              <span className="muted" aria-live="polite">
+                {contactCount} {selected.length === 1 ? 'selecionado' : 'selecionados'}
+              </span>
+              <button
+                className="text-link"
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => setSelected(allSelected ? [] : search.leads.map((item) => item.key))}
+              >
+                {allSelected ? 'Limpar seleção' : 'Selecionar todos'}
+              </button>
+            </div>
           )}
           {search.count ? (
             <div className="table-wrap">
@@ -349,7 +413,7 @@ export default function ClientProspecting() {
                       <input
                         type="checkbox"
                         aria-label="Selecionar todos os contatos"
-                        checked={selected.length === search.count}
+                        checked={allSelected}
                         disabled={Boolean(busy)}
                         onChange={(event) =>
                           setSelected(
@@ -402,16 +466,35 @@ export default function ClientProspecting() {
       {recipients && (
         <Modal
           title="Repassar contatos"
-          subtitle="Os contatos serão adicionados à etapa Prospecção da Gestão comercial."
+          subtitle={`${contactCount} para a etapa Prospecção da Gestão comercial.`}
           onClose={() => {
             if (busy !== 'send') setRecipients(null);
           }}
         >
           <form onSubmit={send}>
             <div className="modal-body">
-              <strong>Empresas destinatárias ({recipients.length}/20)</strong>
+              <label>
+                Buscar empresa destinatária
+                <input
+                  type="search"
+                  placeholder="Nome ou cidade"
+                  value={recipientQuery}
+                  disabled={busy === 'send'}
+                  onChange={(event) => setRecipientQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.preventDefault();
+                  }}
+                />
+              </label>
+              <strong>
+                {recipients.length}{' '}
+                {recipients.length === 1 ? 'empresa selecionada' : 'empresas selecionadas'}
+              </strong>
+              {recipients.length === 20 && (
+                <p className="muted">Limite de 20 empresas por repasse.</p>
+              )}
               <div className="client-prospecting-companies">
-                {companies.map((company) => (
+                {visibleCompanies.map((company) => (
                   <label key={company.id} className="checkbox-label">
                     <input
                       type="checkbox"
@@ -422,10 +505,11 @@ export default function ClientProspecting() {
                       }
                       onChange={() => setRecipients((current) => toggle(current, company.id))}
                     />
-                    {companyName(company.id)}
+                    {company.name}
                     {company.city && ` · ${company.city}`}
                   </label>
                 ))}
+                {!visibleCompanies.length && <p className="muted">Nenhuma empresa encontrada.</p>}
               </div>
               {sendError && (
                 <p className="form-error" role="alert">

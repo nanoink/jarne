@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build && node scripts/check-client-secrets.mjs",
+    "build": "node api/index.js && vite build && node scripts/check-client-secrets.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/domain.test.js tests/config.test.js tests/operational.test.js",
     "test:e2e": "playwright test",
