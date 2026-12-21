@@ -8,7 +8,7 @@ Guias de configuração para [Asaas](asaas.md) e [Resend](resend.md).
 
 - Neon: projeto `sparkling-math-01277898`, organização `org-little-queen-10346868`, branch production `br-green-cloud-b67hsdg1`, São Paulo.
 - Cloudflare: conta `463d66bccfb4e357de792c0bf8a8e040`, bucket exclusivo `jarne-documentos`. Nenhum recurso SINDBCPA foi alterado. Veja [Cloudflare](cloudflare.md).
-- Vercel: projeto existente `jarne` no escopo `claytons-projects-b5904801`, publicado em `https://jarne.vercel.app`. O domínio está autorizado no Neon Auth. Node 24 e Function em São Paulo (`gru1`); não criar outro projeto duplicado.
+- Vercel: projeto `jarne` no escopo `claytons-projects-b5904801`, com domínio principal `https://veredapp.com.br` e endereço anterior `https://jarne.vercel.app`. Ambos estão autorizados no Neon Auth. Node 24 e Function em São Paulo (`gru1`).
 
 ## Executar
 
@@ -44,7 +44,7 @@ Todos os arquivos com valores reais são ignorados pelo Git:
 
 Na Vercel, cadastrar somente as chaves do arquivo de runtime de produção, no projeto Jarne e ambiente Production. São `APP_DATABASE_URL`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL`, `NEON_AUTH_COOKIE_SECRET`, `APP_ENV`, `APP_ORIGIN`, `ALLOWED_ORIGINS`, `R2_ACCOUNT_ID`, `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `VITE_DATA_MODE`, `VITE_NEON_AUTH_URL` e `VITE_API_BASE_URL`. Nenhuma chave administrativa ou URL de administrador deve entrar na Function ou em `VITE_*`.
 
-O cookie secret de produção é próprio e diferente do local. A origem de produção e a allowlist são `https://jarne.vercel.app`. Previews precisam de banco e configuração próprios antes de serem usados com dados reais.
+O cookie secret de produção é próprio e diferente do local. `APP_ORIGIN` define o endereço principal para convites, recuperação de senha e retorno do checkout. `ALLOWED_ORIGINS` também inclui o endereço anterior para manter o acesso e os convites existentes. Os valores de produção seguem `ops/vercel.project.json`. Previews precisam de banco e configuração próprios antes de serem usados com dados reais.
 
 ## Migrations e primeiro administrador
 

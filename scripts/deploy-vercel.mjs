@@ -50,7 +50,7 @@ if (runtime.AUTH_PASSWORD_RESET_ENABLED !== undefined)
 const configured = [...required, ...optional.filter((key) => Boolean(runtime[key]))];
 for (const key of required) assert.ok(runtime[key], `${key} missing`);
 assert.equal(runtime.APP_ORIGIN, pin.origin);
-assert.equal(runtime.ALLOWED_ORIGINS, pin.origin);
+assert.equal(runtime.ALLOWED_ORIGINS, [pin.origin, pin.legacyOrigin].filter(Boolean).join(','));
 assert.equal(runtime.R2_BUCKET_NAME, 'jarne-documentos');
 assert.equal(runtime.VITE_DATA_MODE, 'neon');
 const db = new URL(runtime.APP_DATABASE_URL);

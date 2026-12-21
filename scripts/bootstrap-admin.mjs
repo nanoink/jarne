@@ -1,11 +1,13 @@
 import { randomBytes, createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { readEnvFile, patchEnvFile } from './env-file.mjs';
 const env = await readEnvFile('ops/.env.local');
 if (env.NEON_PROJECT_ID !== 'sparkling-math-01277898') throw new Error('Unexpected project.');
 const email = env.ADMIN_EMAIL || 'jarne@vereda.com.br';
-const origin = env.PRODUCTION_APP_ORIGIN || 'https://jarne.vercel.app';
-if (origin !== 'https://jarne.vercel.app') throw new Error('Unexpected production origin.');
+const { origin } = JSON.parse(await readFile('ops/vercel.project.json', 'utf8'));
+if (env.PRODUCTION_APP_ORIGIN && env.PRODUCTION_APP_ORIGIN !== origin)
+  throw new Error('Unexpected production origin.');
 const url = new URL(env.DATABASE_URL_UNPOOLED);
 url.searchParams.set('sslmode', 'verify-full');
 const db = new pg.Client({ connectionString: url.toString() });

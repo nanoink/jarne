@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { bodyLimit } from 'hono/body-limit';
 import { handleAuthProxyRequest, handleAuthRequest } from '@neon/auth/server';
 import { operationalRoutes } from './operational-routes.js';
-import { monthlyBillingRoutes, monthlyBillingWebhook } from './monthly-billing.js';
+import { monthlyBillingRoutes, monthlyBillingWebhook, registrationPricing } from './monthly-billing.js';
 import { clientProspectingRoutes } from './client-prospecting.js';
 import { AppError } from './errors.js';
 import { loadServerEnv } from './env.js';
@@ -34,6 +34,7 @@ app.use(
   }),
 );
 monthlyBillingWebhook(app);
+app.get('/api/registration/monthly', async (c) => c.json(await registrationPricing()));
 
 const authPaths = new Set(['get-session', 'sign-in/email', 'sign-up/email', 'sign-out']);
 const passwordRecoveryEnabled = () => process.env.AUTH_PASSWORD_RESET_ENABLED === 'true';

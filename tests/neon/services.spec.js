@@ -232,6 +232,13 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   });
   expect(invitation.status()).toBe(201);
   const providerInvite = await invitation.json();
+  expect(new URL(providerInvite.url).origin).toBe(origin);
+  if (process.env.NEON_TEST_LEGACY_ORIGIN) {
+    const legacyOrigin = process.env.NEON_TEST_LEGACY_ORIGIN;
+    const token = new URL(providerInvite.url).pathname.split('/').at(-1);
+    const preview = await request.get(`${legacyOrigin}/api/invitations/${token}`);
+    expect(preview.status()).toBe(200);
+  }
   const provider = await browser.newContext({ baseURL: origin }),
     pp = await provider.newPage();
   await pp.goto(providerInvite.url);
@@ -257,7 +264,9 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   expect(companyInviteResponse.status()).toBe(201);
   const invited = await browser.newContext({ baseURL: origin });
   const invitedPage = await invited.newPage();
-  await invitedPage.goto((await companyInviteResponse.json()).url);
+  const companyInvite = await companyInviteResponse.json();
+  expect(new URL(companyInvite.url).origin).toBe(origin);
+  await invitedPage.goto(companyInvite.url);
   await fillRegistration(invitedPage, 'PJ');
   await invitedPage.getByLabel('E-mail', { exact: true }).fill(emails[5]);
   await invitedPage.getByLabel('Crie sua senha', { exact: true }).fill(password);
