@@ -4,7 +4,7 @@ import pg from 'pg';
 import { readEnvFile } from '../../scripts/env-file.mjs';
 import { verifiedConnectionString } from '../../server/connection.js';
 
-test('Mensalidade usa preço do painel e confirmação autenticada, com transporte Asaas simulado', async () => {
+test('Mensalidade usa o valor do painel e confirma o checkout transparente pelo webhook do Asaas', async () => {
   test.skip(
     process.env.NEON_TEST_TARGET === 'production',
     'Uses simulated provider and writes only to the validation branch',
@@ -24,6 +24,8 @@ test('Mensalidade usa preço do painel e confirmação autenticada, com transpor
   const admin = `test-admin-${run}`;
   const asaasCheckout = randomUUID();
   const subscription = `sub_${run}`;
+  const transparentSubscription = `sub_transparent_${run}`;
+  const customer = `cus_${run}`;
   const eventPrefix = `evt_${run}`;
   const webhookToken = randomUUID();
   const origin = 'https://jarne.vercel.app';
@@ -44,8 +46,25 @@ test('Mensalidade usa preço do painel e confirmação autenticada, com transpor
   await db.connect();
   const oldPrices = (await db.query('SELECT * FROM jarne_monthly_prices')).rows;
   let sent;
+  let subscriptionRequest;
+  let creationCalls = 0;
   globalThis.fetch = async (input, options) => {
     const url = new URL(String(input));
+    if (url.hostname === 'api-sandbox.asaas.com' && url.pathname === '/v3/customers') {
+      if (!options.method) {
+        expect(url.searchParams.get('externalReference')).toBe(`JARNE-ORG-${org}`);
+        return Response.json({ data: [] });
+      }
+      const creation = JSON.parse(options.body);
+      expect(creation.externalReference).toBe(`JARNE-ORG-${org}`);
+      expect(creation).not.toHaveProperty('creditCard');
+      return Response.json({ id: customer });
+    }
+    if (url.hostname === 'api-sandbox.asaas.com' && url.pathname === '/v3/subscriptions') {
+      creationCalls++;
+      subscriptionRequest = JSON.parse(options.body);
+      return Response.json({ id: transparentSubscription });
+    }
     if (url.hostname === 'api-sandbox.asaas.com' && url.pathname === '/v3/checkouts') {
       expect(sent).toBeUndefined();
       sent = JSON.parse(options.body);
@@ -76,7 +95,14 @@ test('Mensalidade usa preço do painel e confirmação autenticada, com transpor
   try {
     await db.query('INSERT INTO jarne_organizations(id,payload,created_by) VALUES($1,$2,$3)', [
       org,
-      JSON.stringify({ id: org, personType: 'PJ', cnpj: '11222333000181', active: true }),
+      JSON.stringify({
+        id: org,
+        name: 'Empresa de teste',
+        personType: 'PJ',
+        cnpj: '11222333000181',
+        phone: '1130000000',
+        active: true,
+      }),
       owner,
     ]);
     await db.query(
@@ -105,6 +131,9 @@ test('Mensalidade usa preço do painel e confirmação autenticada, com transpor
         headers: { 'content-type': 'application/json', 'asaas-access-token': secret },
         body: JSON.stringify({ id: `${eventPrefix}:${event}`, event, ...data }),
       });
+    const quote = await (await app.request('/api/registration/monthly')).json();
+    expect(quote).toMatchObject({ prices: { PF: 100000, PJ: 100000 }, checkoutEnabled: true });
+    expect((await (await call('workspace')).json()).capabilities.monthlyPaymentPending).toBe(true);
     expect((await call('admin/billing/monthly', 'PUT', { PF: 5500, PJ: 8550 })).status).toBe(403);
     expect(
       (await call('admin/billing/monthly', 'PUT', { PF: 5500, PJ: 8550 }, 'admin')).status,
@@ -144,6 +173,63 @@ test('Mensalidade usa preço do painel e confirmação autenticada, com transpor
       (await deliver('SUBSCRIPTION_DELETED', { subscription: { id: subscription } })).status,
     ).toBe(200);
     expect((await (await call('billing/monthly')).json()).checkout.status).toBe('cancelled');
+
+    const card = {
+      amount: 10550,
+      creditCard: {
+        holderName: 'Pessoa de teste',
+        number: '4111111111111111',
+        expiryMonth: '12',
+        expiryYear: '2030',
+        ccv: '123',
+      },
+      holder: { cpfCnpj: '52998224725', postalCode: '13073-000', addressNumber: '100' },
+    };
+    const path = 'billing/monthly/subscribe';
+    expect((await call(path, 'POST', { ...card, amount: 8550 })).status).toBe(409);
+    expect(creationCalls).toBe(0);
+    const concurrent = await Promise.all([call(path, 'POST', card), call(path, 'POST', card)]);
+    expect(concurrent.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(creationCalls).toBe(1);
+    expect(await concurrent.find((response) => response.ok).json()).toEqual({ status: 'pending' });
+    expect(subscriptionRequest).toMatchObject({
+      customer,
+      value: 105.5,
+      cycle: 'MONTHLY',
+      billingType: 'CREDIT_CARD',
+    });
+    const checkoutRef = subscriptionRequest.externalReference;
+    expect(checkoutRef).toMatch(/^JARNE-MENS-/);
+    const [{ persisted }] = (
+      await db.query(
+        'SELECT to_jsonb(c)::text persisted FROM jarne_monthly_checkouts c WHERE c.id=$1',
+        [checkoutRef],
+      )
+    ).rows;
+    expect(persisted).not.toContain(card.creditCard.number);
+    expect(persisted).not.toContain('"ccv"');
+    expect((await (await call('workspace')).json()).capabilities.monthlyPaymentPending).toBe(true);
+    const paid = {
+      id: `pay_transparent_${run}`,
+      subscription: transparentSubscription,
+      value: 105.5,
+      dueDate: '2026-12-21',
+      status: 'CONFIRMED',
+    };
+    expect((await deliver('PAYMENT_CONFIRMED', { payment: paid })).status).toBe(200);
+    expect((await (await call('billing/monthly')).json()).checkout.status).toBe('active');
+    expect((await (await call('workspace')).json()).capabilities.monthlyPaymentPending).toBe(false);
+    expect(
+      (
+        await deliver('PAYMENT_OVERDUE', {
+          payment: { ...paid, id: `pay_overdue_${run}`, dueDate: '2027-01-21', status: 'OVERDUE' },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await (await call('workspace')).json()).capabilities.monthlyPaymentPending).toBe(true);
+    console.log(
+      'CHECKOUT: padrão PF/PJ, preço atualizado, uma assinatura, pendência e webhook verificados.',
+    );
   } finally {
     globalThis.fetch = originalFetch;
     process.env = originalEnv;

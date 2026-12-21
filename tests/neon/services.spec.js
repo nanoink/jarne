@@ -109,9 +109,11 @@ async function signup(page, email, type = 'PF') {
   await page.getByLabel('E-mail', { exact: true }).fill(email);
   await page.getByLabel('Senha', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+  await expect(page).toHaveURL(/\/mensalidade\?cadastro=1$/);
   await expect(page.getByText('Alterações salvas', { exact: false })).toBeVisible();
   const view = await workspace(page.context());
   expect(view.state.company.personType).toBe(type);
+  expect(view.capabilities.monthlyPaymentPending).toBe(true);
   userIds.push(view.user.id);
   orgIds.push(view.user.company);
   return view;
@@ -124,6 +126,7 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   await expect.poll(async () => (await request.get(`${origin}/api/workspace`)).status()).toBe(401);
   const first = await signup(page, emails[0]);
   await page.getByRole('link', { name: 'Gestão comercial', exact: true }).click();
+  await expect(page.getByText('Mensalidade pendente.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Nova oportunidade', exact: true }).click();
   await page.getByLabel('Nome da oportunidade', { exact: true }).fill(`Oportunidade ${run}`);
   await page.getByLabel('Empresa', { exact: true }).fill('Empresa Teste');
@@ -249,6 +252,7 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   await expect(pp.getByText('Alterações salvas', { exact: false })).toBeVisible();
   const pv = await workspace(provider);
   expect(pv.role).toBe('prestador');
+  expect(pv.capabilities.monthlyPaymentPending).toBe(false);
   userIds.push(pv.user.id);
   const memberInvite = await (
     await admin.request.post(`${origin}/api/admin/invitations`, {
@@ -271,10 +275,15 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   await invitedPage.getByLabel('E-mail', { exact: true }).fill(emails[5]);
   await invitedPage.getByLabel('Crie sua senha', { exact: true }).fill(password);
   await invitedPage.getByRole('button', { name: 'Criar conta e aceitar', exact: true }).click();
+  await expect(invitedPage).toHaveURL(/\/mensalidade\?cadastro=1$/);
   await expect(invitedPage.getByText('Alterações salvas', { exact: false })).toBeVisible();
   const invitedView = await workspace(invited);
   expect(invitedView.role).toBe('cliente');
   expect(invitedView.state.company.personType).toBe('PJ');
+  expect(invitedView.capabilities.monthlyPaymentPending).toBe(true);
+  expect((await workspace(admin)).state.pendingBillingCompanies).toContain(
+    invitedView.user.company,
+  );
   await invitedPage.getByRole('link', { name: 'Minha mensalidade', exact: true }).click();
   await expect(invitedPage.getByRole('heading', { name: 'Mensalidade Vereda' })).toBeVisible();
   expect(
@@ -289,6 +298,15 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   await expect(
     adminPage.getByRole('button', { name: 'Salvar valores', exact: true }),
   ).toBeVisible();
+  await invitedPage.getByRole('button', { name: 'Sair e trocar de perfil', exact: true }).click();
+  await expect(invitedPage).toHaveURL(/\/login$/);
+  await invitedPage.getByLabel('E-mail', { exact: true }).fill(emails[5]);
+  await invitedPage.getByLabel('Senha', { exact: true }).fill(password);
+  await invitedPage.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+  await expect(invitedPage.getByText('Mensalidade pendente.', { exact: true })).toBeVisible();
+  console.log(
+    'PASS: company signup persists before payment and the same owner sees the reminder on next login.',
+  );
   await invited.close();
   expect(
     (

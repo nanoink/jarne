@@ -206,6 +206,7 @@ export function Status({ children }) {
     Cancelado: 'gray',
     Pago: 'green',
     Pendente: 'orange',
+    'Mensalidade pendente': 'orange',
     Ativo: 'green',
     Respondido: 'green',
     Aberto: 'blue',

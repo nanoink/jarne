@@ -1,9 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { money } from '../domain';
+import { api } from '../live-store';
 import { states } from '../registration';
 
 export default function RegistrationFields() {
   const [personType, setPersonType] = useState('PJ');
+  const [pricing, setPricing] = useState(undefined);
   const individual = personType === 'PF';
+  const amount = pricing?.prices?.[personType];
+  useEffect(() => {
+    let current = true;
+    api('registration/monthly')
+      .then((result) => {
+        if (current) setPricing(result);
+      })
+      .catch(() => {
+        if (current) setPricing(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+
   return (
     <>
       <div className="tabs" role="group" aria-label="Tipo de pessoa">
@@ -23,6 +41,20 @@ export default function RegistrationFields() {
         >
           Pessoa física
         </button>
+      </div>
+      <div className="registration-price" role="status">
+        {amount ? (
+          <strong>Mensalidade de {money(amount / 100)}</strong>
+        ) : (
+          <strong>
+            {pricing === undefined ? 'Consultando mensalidade…' : 'Mensalidade a consultar'}
+          </strong>
+        )}
+        <p>
+          {pricing?.checkoutEnabled && amount
+            ? 'Após o cadastro, você poderá pagar com cartão na Vereda.'
+            : 'Consulte o pagamento em Minha mensalidade após o cadastro.'}
+        </p>
       </div>
       <input type="hidden" name="personType" value={personType} />
       <div key={personType} className="registration-fields">

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dateOffset } from '../data';
 import { subscriptionPlan } from '../config';
 import { formatDate, money, shortMoney } from '../domain';
 import { useStore } from '../store';
+import { api } from '../live-store';
 import {
   Confirm,
   Empty,
@@ -19,11 +20,31 @@ const stages = ['Prospecção', 'Demonstração', 'Negociação', 'Cliente conqu
 const sources = ['Prospecção ativa', 'Indicação', 'Site', 'Evento', 'Redes sociais', 'Outro'];
 
 export default function Prospecting() {
-  const { data, update, notify, capabilities } = useStore();
+  const { data, update, notify, capabilities, mode } = useStore();
   const [query, setQuery] = useState('');
   const [source, setSource] = useState('');
   const [edit, setEdit] = useState(null);
   const [remove, setRemove] = useState(null);
+  const [prices, setPrices] = useState(null);
+  const monthlyPrice =
+    mode === 'neon'
+      ? prices?.PF && prices.PF === prices.PJ
+        ? prices.PF / 100
+        : null
+      : subscriptionPlan.price;
+
+  useEffect(() => {
+    if (mode !== 'neon') return;
+    let active = true;
+    api('registration/monthly')
+      .then(({ prices }) => {
+        if (active) setPrices(prices);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [mode]);
   const prospects = data.prospects;
   const open = prospects.filter((prospect) => prospect.stage !== 'Cliente conquistado');
   const won = prospects.filter((prospect) => prospect.stage === 'Cliente conquistado');
@@ -99,7 +120,7 @@ export default function Prospecting() {
                 prospect.source,
                 prospect.stage,
                 prospect.date,
-                subscriptionPlan.price,
+                monthlyPrice ?? '',
                 prospect.notes,
               ]),
             ])
@@ -122,10 +143,14 @@ export default function Prospecting() {
         />
         <Metric
           title="Receita mensal potencial"
-          value={shortMoney(open.length * subscriptionPlan.price)}
+          value={monthlyPrice ? shortMoney(open.length * monthlyPrice) : '—'}
           icon="Wallet"
           color="blue"
-          detail={`${open.length} × ${money(subscriptionPlan.price)} · projeção`}
+          detail={
+            monthlyPrice
+              ? `${open.length} × ${money(monthlyPrice)} · projeção`
+              : 'Depende do tipo de cadastro'
+          }
         />
         <Metric
           title="Clientes conquistados"
@@ -139,8 +164,17 @@ export default function Prospecting() {
         <Icon name="Target" size={23} />
         <p>
           Este funil é da operação comercial da Vereda. Os registros são separados do CRM de cada
-          empresa cliente. A mensalidade apresentada é sempre de{' '}
-          <strong>{money(subscriptionPlan.price)}</strong>.
+          empresa cliente.{' '}
+          {monthlyPrice ? (
+            <>
+              Mensalidade de <strong>{money(monthlyPrice)}</strong>.
+            </>
+          ) : (
+            <>
+              Consulte os valores por tipo de cadastro em{' '}
+              <Link to="/mensalidades">Mensalidades</Link>.
+            </>
+          )}
         </p>
       </div>
       <div className="filter-toolbar">
@@ -176,7 +210,7 @@ export default function Prospecting() {
                   {stage}
                   <span>{items.length}</span>
                 </h3>
-                <small>{money(items.length * subscriptionPlan.price)}/mês potencial</small>
+                {monthlyPrice && <small>{money(items.length * monthlyPrice)}/mês potencial</small>}
               </div>
               {items.map((prospect) => (
                 <article className="lead-card prospect-card" key={prospect.id}>
@@ -341,8 +375,13 @@ export default function Prospecting() {
                 />
               </label>
               <div className="prospect-price-note">
-                Assinatura única prevista: <strong>{money(subscriptionPlan.price)}/mês</strong>. O
-                cadastro não gera cobrança nem envia mensagens.
+                {monthlyPrice ? (
+                  <>
+                    Mensalidade prevista de <strong>{money(monthlyPrice)}/mês</strong>.
+                  </>
+                ) : (
+                  <>Valor da mensalidade conforme o tipo de cadastro.</>
+                )}
               </div>
             </div>
             <div className="modal-footer">

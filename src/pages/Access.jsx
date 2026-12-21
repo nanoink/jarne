@@ -306,7 +306,7 @@ export function Invitation() {
         );
       }
       await acceptInvitation(token, registration);
-      navigate('/', { replace: true });
+      navigate(needsRegistration ? '/mensalidade?cadastro=1' : '/', { replace: true });
     } catch (e) {
       setError(e.message);
     } finally {

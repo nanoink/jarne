@@ -60,6 +60,50 @@ const docView = (row) => ({
   downloadUrl: `/api/documents/${row.id}/content`,
   ...(row.mime.startsWith('image/') ? { previewUrl: `/api/documents/${row.id}/content` } : {}),
 });
+
+async function pendingBillingCompanies(tx, actor, companies) {
+  const eligible = companies
+    .filter(({ payload }) => payload.active !== false && ['PF', 'PJ'].includes(payload.personType))
+    .map(({ id }) => id);
+  if (!eligible.length || !['admin', 'cliente'].includes(actor.role)) return [];
+  const environment = process.env.ASAAS_ENVIRONMENT || 'sandbox';
+  const { rows } = await tx.execute(sql`
+    SELECT o.id
+    FROM jarne_organizations o
+    LEFT JOIN LATERAL (
+      SELECT c.id, c.status
+      FROM jarne_monthly_checkouts c
+      WHERE c.organization_id = o.id AND c.environment = ${environment}
+      ORDER BY c.created_at DESC, c.id DESC
+      LIMIT 1
+    ) checkout ON true
+    LEFT JOIN LATERAL (
+      SELECT p.status, p.due_date
+      FROM jarne_monthly_payments p
+      WHERE p.checkout_ref = checkout.id
+      ORDER BY p.due_date DESC, p.updated_at DESC, p.id DESC
+      LIMIT 1
+    ) payment ON true
+    WHERE o.id IN (${sql.join(
+      eligible.map((id) => sql`${id}`),
+      sql`, `,
+    )})
+      AND (
+        ${actor.role === 'admin'} OR EXISTS (
+          SELECT 1 FROM jarne_memberships m
+          WHERE m.organization_id = o.id AND m.user_id = ${actor.userId} AND m.member_role = 'owner'
+        )
+      )
+      AND (
+        checkout.status IS DISTINCT FROM 'active'
+        OR payment.status IN ('OVERDUE', 'REFUNDED', 'CHARGEBACK_REQUESTED',
+                              'REFUSED', 'REPROVED_BY_RISK_ANALYSIS')
+        OR (payment.status = 'PENDING' AND payment.due_date < (now() AT TIME ZONE 'America/Sao_Paulo')::date)
+      )
+  `);
+  return rows.map(({ id }) => id);
+}
+
 export async function getOperationalView(tx, user) {
   const actor = await getActor(tx, user);
   const orgs = await tx.select().from(organizations).limit(1000);
@@ -73,6 +117,7 @@ export async function getOperationalView(tx, user) {
   const companyRows =
     actor.role === 'admin' ? orgs : orgs.filter((o) => o.id === actor.organizationId);
   const company = companyRows[0]?.payload || emptyCompany;
+  const pendingBilling = await pendingBillingCompanies(tx, actor, companyRows);
   const versionMap = {};
   for (const o of companyRows) versionMap[`company:${o.id}`] = o.version;
   for (const r of items) versionMap[`${r.kind}:${r.id}`] = r.version;
@@ -101,6 +146,7 @@ export async function getOperationalView(tx, user) {
     version: 3,
     company,
     otherCompanies: actor.role === 'admin' ? companyRows.slice(1).map((o) => o.payload) : [],
+    pendingBillingCompanies: actor.role === 'admin' ? pendingBilling : [],
     specialists,
     partnerProfiles: Object.fromEntries(allPartners.map((p) => [p.userId, p.payload])),
     requests,
@@ -128,7 +174,11 @@ export async function getOperationalView(tx, user) {
             : 'Empresa',
       initials: actor.name.slice(0, 2).toUpperCase(),
     },
-    capabilities: { ...capabilities, clientProspecting: canUseClientProspecting(actor, user) },
+    capabilities: {
+      ...capabilities,
+      clientProspecting: canUseClientProspecting(actor, user),
+      monthlyPaymentPending: actor.role === 'cliente' && pendingBilling.length > 0,
+    },
   };
 }
 async function recordAudit(tx, actor, action, id, organizationId, details = {}) {

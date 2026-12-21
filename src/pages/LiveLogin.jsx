@@ -7,7 +7,7 @@ import RegistrationFields from './RegistrationFields';
 import { registrationFromForm } from '../registration';
 
 export default function LiveLogin({ reset = false }) {
-  const { login, switchMode, completeRegistration } = useStore();
+  const { role, login, switchMode, completeRegistration } = useStore();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [view, setView] = useState(reset ? 'reset' : 'login');
@@ -63,7 +63,7 @@ export default function LiveLogin({ reset = false }) {
           );
           await completeRegistration(registration);
         } else await login(values.get('email'), values.get('password'));
-        navigate('/', { replace: true });
+        navigate(view === 'signup' ? '/mensalidade?cadastro=1' : '/', { replace: true });
       }
     } catch (failure) {
       setError(failure.message || 'Falha na conexão. Tente novamente.');
@@ -78,6 +78,7 @@ export default function LiveLogin({ reset = false }) {
   };
   const { state: locationState } = useLocation();
   if (reset && passwordRecovery === false) return <Navigate to="/login" replace />;
+  if (!reset && view === 'login' && role && !busy) return <Navigate to="/" replace />;
   return (
     <div className="live-login-page">
       <div className="live-login-card">

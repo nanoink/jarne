@@ -4,6 +4,7 @@ import { Icon, PageTitle } from '../components';
 import { formatDate, money } from '../domain';
 import { api } from '../live-store';
 import { useStore } from '../store';
+import CardCheckout from './CardCheckout';
 
 const personLabel = { PF: 'Pessoa física', PJ: 'Pessoa jurídica' };
 const checkoutLabel = {
@@ -19,13 +20,14 @@ const paymentLabel = {
   CONFIRMED: 'Confirmado',
   RECEIVED: 'Recebido',
   OVERDUE: 'Vencido',
+  REFUSED: 'Recusado',
   REFUNDED: 'Estornado',
   DELETED: 'Excluído',
   CHARGEBACK_REQUESTED: 'Em contestação',
 };
 
 export default function MonthlyBilling({ admin = false }) {
-  const { notify } = useStore();
+  const { notify, refresh } = useStore();
   const [params] = useSearchParams();
   const [billing, setBilling] = useState(null);
   const [error, setError] = useState('');
@@ -76,13 +78,37 @@ export default function MonthlyBilling({ admin = false }) {
     }
   }
 
+  async function subscribe(payment) {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api('billing/monthly/subscribe', 'POST', payment);
+      setBilling((current) => ({
+        ...current,
+        checkout: {
+          flow: 'transparent',
+          status: result.status,
+          amount_cents: payment.amount,
+        },
+      }));
+      await load();
+    } catch (failure) {
+      setError(failure.message);
+      const updated = await api('billing/monthly').catch(() => null);
+      if (updated) setBilling(updated);
+    } finally {
+      refresh?.().catch(() => {});
+      setBusy(false);
+    }
+  }
+
   const checkout = billing?.checkout;
   const pending = checkout?.status === 'pending';
-  const blocked =
-    checkout?.status === 'active' ||
-    checkout?.status === 'creating' ||
-    (pending && new Date(checkout.expires_at) <= new Date());
+  const canContinueHosted =
+    pending && checkout.checkout_id && new Date(checkout.expires_at) > new Date();
+  const blocked = checkout?.status === 'active' || checkout?.status === 'creating' || pending;
   const amount = pending || checkout?.status === 'active' ? checkout.amount_cents : billing?.amount;
+  const canPay = billing?.checkoutEnabled && billing.canSubscribe && amount && !blocked;
   return (
     <>
       <PageTitle
@@ -93,7 +119,7 @@ export default function MonthlyBilling({ admin = false }) {
             : 'Consulte o valor, assine e acompanhe os pagamentos.'
         }
       />
-      {error && (
+      {error && !canPay && (
         <p className="form-error" role="alert">
           {error}
         </p>
@@ -148,38 +174,58 @@ export default function MonthlyBilling({ admin = false }) {
         ) : (
           <>
             <section className="panel form-panel">
+              {params.get('cadastro') === '1' && !checkout && (
+                <p role="status">
+                  {canPay
+                    ? 'Cadastro concluído. Complete o pagamento abaixo.'
+                    : 'Cadastro concluído.'}
+                </p>
+              )}
               <h2>Mensalidade Vereda</h2>
               <p>{personLabel[billing.personType]}</p>
               <h3>{amount ? `${money(amount / 100)} por mês` : 'Valor a definir'}</h3>
-              <p>{checkout ? checkoutLabel[checkout.status] : 'Sem assinatura contratada'}</p>
+              <p role="status">
+                {pending && checkout.flow === 'transparent'
+                  ? 'Aguardando confirmação do pagamento pelo Asaas.'
+                  : checkout
+                    ? checkoutLabel[checkout.status]
+                    : 'Sem assinatura contratada'}
+              </p>
               {params.get('retorno') === 'concluido' && checkout?.status !== 'active' && (
                 <p role="status">Aguardando a confirmação do pagamento pelo Asaas.</p>
               )}
               {!billing.checkoutEnabled && (
                 <p role="status">Pagamento online ainda indisponível.</p>
               )}
+              {billing.checkoutEnabled && !billing.canSubscribe && !blocked && (
+                <p>O titular da empresa pode contratar a mensalidade.</p>
+              )}
               {billing.checkoutEnabled && billing.environment === 'sandbox' && (
                 <p role="status">Ambiente de testes do Asaas.</p>
               )}
               <div className="form-footer">
-                <button className="btn btn-secondary" onClick={load} disabled={busy}>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    load();
+                    refresh?.().catch(() => {});
+                  }}
+                  disabled={busy}
+                >
                   <Icon name="RefreshCw" size={16} /> Atualizar situação
                 </button>
-                {billing.checkoutEnabled && amount && !blocked && (
+                {billing.checkoutEnabled && amount && canContinueHosted && (
                   <button
                     className="btn btn-primary"
                     disabled={busy}
                     onClick={() => openCheckout(amount)}
                   >
-                    {busy
-                      ? 'Abrindo checkout…'
-                      : pending
-                        ? 'Continuar pagamento'
-                        : 'Assinar com cartão'}
+                    {busy ? 'Abrindo checkout…' : 'Continuar pagamento'}
                   </button>
                 )}
               </div>
             </section>
+            {canPay && <CardCheckout amount={amount} busy={busy} error={error} onPay={subscribe} />}
             {billing.payments.length > 0 && (
               <section className="panel">
                 <div className="table-wrap">

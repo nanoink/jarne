@@ -1,4 +1,5 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import { withWorkspace } from './db.js';
@@ -13,17 +14,51 @@ const configured = () =>
   Boolean(process.env.ASAAS_API_KEY && process.env.ASAAS_WEBHOOK_TOKEN?.length >= 32);
 const limit = z.number().int().min(500).max(100000000).nullable();
 const pricesSchema = z.object({ PF: limit, PJ: limit }).strict();
+const cardSubscriptionSchema = z
+  .object({
+    amount: limit.unwrap(),
+    creditCard: z
+      .object({
+        holderName: z.string().trim().min(2).max(120),
+        number: z.string().regex(/^\d{13,19}$/),
+        expiryMonth: z.string().regex(/^(?:0[1-9]|1[0-2])$/),
+        expiryYear: z.string().regex(/^\d{4}$/),
+        ccv: z.string().regex(/^\d{3,4}$/),
+      })
+      .strict(),
+    holder: z
+      .object({
+        cpfCnpj: z
+          .string()
+          .max(18)
+          .transform((value) => value.replace(/[^A-Za-z0-9]/g, '').toUpperCase())
+          .refine((value) => validTaxId(value, value.length === 11 ? 'PF' : 'PJ')),
+        postalCode: z
+          .string()
+          .regex(/^\d{5}-?\d{3}$/)
+          .transform((value) => value.replace('-', '')),
+        addressNumber: z.string().trim().min(1).max(20),
+      })
+      .strict(),
+  })
+  .strict();
 const retryable = new Set([408, 409, 425, 429]);
 const statusEvents = {
   CHECKOUT_PAID: 'active',
   CHECKOUT_CANCELED: 'cancelled',
   CHECKOUT_EXPIRED: 'expired',
 };
+const subscriptionEvents = new Set([
+  'SUBSCRIPTION_CREATED',
+  'SUBSCRIPTION_DELETED',
+  'SUBSCRIPTION_INACTIVATED',
+]);
 const paymentEvents = new Set([
   'PAYMENT_CREATED',
   'PAYMENT_UPDATED',
   'PAYMENT_CONFIRMED',
   'PAYMENT_RECEIVED',
+  'PAYMENT_CREDIT_CARD_CAPTURE_REFUSED',
   'PAYMENT_OVERDUE',
   'PAYMENT_REFUNDED',
   'PAYMENT_DELETED',
@@ -31,11 +66,12 @@ const paymentEvents = new Set([
   'PAYMENT_CHARGEBACK_REQUESTED',
 ]);
 
-async function asaas(path, options = {}) {
+async function asaas(path, { timeout = 10000, ...options } = {}) {
   const host = mode() === 'production' ? 'https://api.asaas.com' : 'https://api-sandbox.asaas.com';
   const response = await fetch(`${host}/v3${path}`, {
     ...options,
-    signal: AbortSignal.timeout(10000),
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeout),
     headers: {
       access_token: process.env.ASAAS_API_KEY,
       'content-type': 'application/json',
@@ -49,6 +85,7 @@ async function asaas(path, options = {}) {
     );
     error.rejected =
       response.status >= 400 && response.status < 500 && !retryable.has(response.status);
+    error.providerStatus = response.status;
     throw error;
   }
   return response.json();
@@ -70,6 +107,14 @@ async function billingCompany(tx, actor) {
   return company;
 }
 
+async function hasBillingOwner(tx, actor) {
+  const [membership] = (
+    await tx.execute(sql`SELECT 1 FROM jarne_memberships
+      WHERE user_id=${actor.userId} AND organization_id=${actor.organizationId} AND member_role='owner'`)
+  ).rows;
+  return Boolean(membership);
+}
+
 async function prices(tx) {
   const result = await tx.execute(sql`SELECT person_type,amount_cents FROM jarne_monthly_prices`);
   return Object.assign(
@@ -78,25 +123,32 @@ async function prices(tx) {
   );
 }
 
+export async function registrationPricing() {
+  return { prices: await withWorkspace('', prices), checkoutEnabled: configured() };
+}
+
 async function currentCheckout(tx, organizationId) {
   const [row] = (
-    await tx.execute(sql`SELECT id,checkout_id,subscription_id,amount_cents,status,expires_at
+    await tx.execute(sql`SELECT id,checkout_id,subscription_id,amount_cents,status,expires_at,flow
     FROM jarne_monthly_checkouts WHERE organization_id=${organizationId} AND environment=${mode()}
-    ORDER BY created_at DESC LIMIT 1`)
+    ORDER BY created_at DESC,id DESC LIMIT 1`)
   ).rows;
   return row;
 }
 
-export function monthlyCheckoutRequest(id, amount, origin, now = new Date()) {
+function saoPauloDate(now = new Date()) {
   const dueParts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
   }).formatToParts(now);
-  const due = ['year', 'month', 'day']
+  return ['year', 'month', 'day']
     .map((part) => dueParts.find(({ type }) => type === part).value)
     .join('-');
+}
+
+export function monthlyCheckoutRequest(id, amount, origin, now = new Date()) {
   return {
     externalReference: id,
     billingTypes: ['CREDIT_CARD'],
@@ -115,29 +167,35 @@ export function monthlyCheckoutRequest(id, amount, origin, now = new Date()) {
         value: amount / 100,
       },
     ],
-    subscription: { cycle: 'MONTHLY', nextDueDate: `${due} 00:00:00` },
+    subscription: { cycle: 'MONTHLY', nextDueDate: `${saoPauloDate(now)} 00:00:00` },
   };
 }
 
-async function startCheckout(user, expectedAmount) {
+async function reserveMonthlyCheckout(user, expectedAmount, flow) {
   requireCondition(
     configured(),
     'O checkout será disponibilizado após a configuração do Asaas.',
     503,
   );
-  const checkout = await withWorkspace(user.id, async (tx) => {
+  return withWorkspace(user.id, async (tx) => {
     const actor = await getActor(tx, user);
     const company = await billingCompany(tx, actor);
+    if (flow === 'transparent')
+      requireCondition(await hasBillingOwner(tx, actor), 'Somente o titular pode contratar.');
     const [locked] = (
       await tx.execute(
         sql`SELECT payload FROM jarne_organizations WHERE id=${company.id} FOR UPDATE`,
       )
     ).rows;
-    const fields = locked.payload;
+    const fields = locked?.payload;
+    requireCondition(fields, 'Cadastro não encontrado.', 404);
     requireCondition(fields.active !== false, 'Cadastro inativo.', 403);
     const type = fields.personType || 'PJ';
+    const fiscalId = ((type === 'PF' ? fields.cpf : fields.cnpj) || '')
+      .replace(/[^0-9A-Za-z]/g, '')
+      .toUpperCase();
     requireCondition(
-      validTaxId((type === 'PF' ? fields.cpf : fields.cnpj) || '', type),
+      validTaxId(fiscalId, type),
       'Complete o cadastro com um CPF ou CNPJ válido antes de assinar.',
       422,
     );
@@ -147,7 +205,13 @@ async function startCheckout(user, expectedAmount) {
       'Já existe uma assinatura ativa.',
       409,
     );
-    if (previous?.status === 'pending' && new Date(previous.expires_at) > new Date()) {
+    if (
+      flow === 'hosted' &&
+      previous?.status === 'pending' &&
+      previous.flow === 'hosted' &&
+      previous.checkout_id &&
+      new Date(previous.expires_at) > new Date()
+    ) {
       requireCondition(
         previous.amount_cents === expectedAmount,
         'O valor do checkout em aberto é diferente. Atualize a página.',
@@ -163,7 +227,9 @@ async function startCheckout(user, expectedAmount) {
     }
     if (previous?.status === 'pending') {
       throw new AppError(
-        'O checkout venceu e aguarda confirmação de expiração do Asaas. Atualize a situação em instantes.',
+        previous.flow === 'transparent'
+          ? 'O Asaas está processando o pagamento. Acompanhe a situação da mensalidade.'
+          : 'Há um checkout em aberto. Consulte a situação da mensalidade.',
         409,
       );
     }
@@ -175,10 +241,22 @@ async function startCheckout(user, expectedAmount) {
       409,
     );
     const id = `JARNE-MENS-${randomUUID()}`;
-    await tx.execute(sql`INSERT INTO jarne_monthly_checkouts(id,organization_id,environment,amount_cents,status,expires_at)
-      VALUES(${id},${company.id},${mode()},${amount},'creating',now()+interval '60 minutes')`);
-    return { id, amount };
+    await tx.execute(sql`INSERT INTO jarne_monthly_checkouts(id,organization_id,environment,amount_cents,status,expires_at,flow)
+      VALUES(${id},${company.id},${mode()},${amount},'creating',now()+interval '60 minutes',${flow})`);
+    return { id, amount, organizationId: company.id, fields, fiscalId };
   });
+}
+
+function failMonthlyCheckout(user, checkoutId) {
+  return withWorkspace(user.id, (tx) =>
+    tx.execute(
+      sql`UPDATE jarne_monthly_checkouts SET status='failed' WHERE id=${checkoutId} AND status='creating'`,
+    ),
+  );
+}
+
+async function startCheckout(user, expectedAmount) {
+  const checkout = await reserveMonthlyCheckout(user, expectedAmount, 'hosted');
   if (checkout.url) return checkout;
   try {
     const result = await asaas('/checkouts', {
@@ -199,17 +277,128 @@ async function startCheckout(user, expectedAmount) {
     );
     return { url: checkoutLink(result.id) };
   } catch (error) {
-    if (error.rejected)
-      await withWorkspace(user.id, (tx) =>
-        tx.execute(
-          sql`UPDATE jarne_monthly_checkouts SET status='failed' WHERE id=${checkout.id} AND status='creating'`,
-        ),
-      );
+    if (error.rejected) await failMonthlyCheckout(user, checkout.id);
     else console.error('Checkout Asaas aguardando confirmação:', checkout.id);
     throw new AppError(
       'O Asaas não confirmou a abertura do checkout. Atualize a situação da mensalidade.',
       502,
     );
+  }
+}
+
+const customerId = /^cus_[A-Za-z0-9_-]{1,100}$/;
+const subscriptionId = /^sub_[A-Za-z0-9_-]{1,100}$/;
+
+async function resolveAsaasCustomer(user, checkout, holder, phone) {
+  const [previous] = await withWorkspace(
+    user.id,
+    async (tx) =>
+      (
+        await tx.execute(sql`SELECT customer_id FROM jarne_monthly_checkouts
+          WHERE organization_id=${checkout.organizationId} AND environment=${mode()} AND customer_id IS NOT NULL
+          ORDER BY created_at DESC,id DESC LIMIT 1`)
+      ).rows,
+  );
+  if (customerId.test(previous?.customer_id || '')) return previous.customer_id;
+
+  const externalReference = `JARNE-ORG-${checkout.organizationId}`;
+  const listing = await asaas(
+    `/customers?${new URLSearchParams({ externalReference, limit: '2' })}`,
+  );
+  requireCondition(
+    Array.isArray(listing?.data),
+    'O Asaas não confirmou o cadastro do cliente.',
+    502,
+  );
+  const existing = listing.data.find(
+    (customer) => customer.externalReference === externalReference && customerId.test(customer.id),
+  );
+  if (existing) return existing.id;
+  const customer = await asaas('/customers', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: checkout.fields.name,
+      cpfCnpj: checkout.fiscalId,
+      email: user.email,
+      postalCode: holder.postalCode,
+      addressNumber: holder.addressNumber,
+      ...(phone && { phone }),
+      externalReference,
+    }),
+  });
+  requireCondition(
+    customerId.test(customer?.id || ''),
+    'O Asaas não confirmou o cadastro do cliente.',
+    502,
+  );
+  return customer.id;
+}
+
+async function startCardSubscription(user, data, remoteIp) {
+  const checkout = await reserveMonthlyCheckout(user, data.amount, 'transparent');
+  const { creditCard, holder } = data;
+  const phone = (checkout.fields.phone || '')
+    .replace(/\D/g, '')
+    .replace(/^55(?=\d{10,11}$)/, '')
+    .match(/^\d{10,11}$/)?.[0];
+  let submitted = false;
+  try {
+    const customer = await resolveAsaasCustomer(user, checkout, holder, phone);
+    await withWorkspace(user.id, (tx) =>
+      tx.execute(
+        sql`UPDATE jarne_monthly_checkouts SET customer_id=${customer} WHERE id=${checkout.id}`,
+      ),
+    );
+    const body = JSON.stringify({
+      customer,
+      billingType: 'CREDIT_CARD',
+      nextDueDate: saoPauloDate(),
+      value: checkout.amount / 100,
+      cycle: 'MONTHLY',
+      description: 'Assinatura mensal da plataforma Vereda',
+      externalReference: checkout.id,
+      creditCard,
+      creditCardHolderInfo: {
+        name: creditCard.holderName,
+        email: user.email,
+        ...holder,
+        ...(phone && { phone }),
+      },
+      remoteIp,
+    });
+    submitted = true;
+    const subscription = await asaas('/subscriptions', { method: 'POST', timeout: 60000, body });
+    requireCondition(
+      subscriptionId.test(subscription?.id || ''),
+      'O Asaas não confirmou a assinatura.',
+      502,
+    );
+    const [stored] = await withWorkspace(
+      user.id,
+      async (tx) =>
+        (
+          await tx.execute(sql`UPDATE jarne_monthly_checkouts
+            SET subscription_id=COALESCE(subscription_id,${subscription.id}),
+              status=CASE WHEN status='creating' THEN 'pending' ELSE status END
+            WHERE id=${checkout.id} RETURNING status`)
+        ).rows,
+    );
+    return { status: stored.status === 'active' ? 'active' : 'pending' };
+  } catch (error) {
+    if (!submitted || error.rejected) {
+      await failMonthlyCheckout(user, checkout.id);
+      if (submitted && error.providerStatus === 400)
+        throw new AppError(
+          'O Asaas recusou a contratação. Confira os dados do cartão e do titular.',
+          422,
+        );
+      throw new AppError(
+        'Não foi possível iniciar a assinatura. Tente novamente em instantes.',
+        502,
+      );
+    }
+    // A charge may have been processed. Only the provider can confirm the attempt.
+    return { status: 'pending' };
   }
 }
 
@@ -228,8 +417,7 @@ async function syncWebhook(input) {
   if (!(
     Object.hasOwn(statusEvents, event) ||
     event === 'CHECKOUT_CREATED' ||
-    event === 'SUBSCRIPTION_DELETED' ||
-    event === 'SUBSCRIPTION_INACTIVATED' ||
+    subscriptionEvents.has(event) ||
     paymentEvents.has(event)
   ))
     return;
@@ -237,15 +425,17 @@ async function syncWebhook(input) {
     await tx.execute(sql`SELECT set_config('app.asaas_webhook','on',true)`);
     const checkoutEvent = event.startsWith('CHECKOUT_');
     const lookupId = checkoutEvent ? checkout?.id : payment?.checkoutSession;
-    const subscriptionId = payment?.subscription || subscription?.id;
+    const linkedSubscription = payment?.subscription || subscription?.id;
     const externalReference = checkoutEvent
       ? checkout?.externalReference
       : subscription?.externalReference || payment?.externalReference;
-    if (!lookupId && !subscriptionId && !externalReference) return;
+    if (!lookupId && !linkedSubscription && !externalReference) return;
     const [row] = (
-      await tx.execute(sql`SELECT id,checkout_id,status FROM jarne_monthly_checkouts
-      WHERE environment=${mode()} AND (checkout_id=${lookupId || null} OR subscription_id=${subscriptionId || null}
-      OR (id=${externalReference || null} AND (${!checkoutEvent} OR checkout_id IS NULL OR checkout_id=${lookupId || null}))) FOR UPDATE`)
+      await tx.execute(sql`SELECT id,flow FROM jarne_monthly_checkouts
+      WHERE environment=${mode()} AND (${!checkoutEvent} OR flow='hosted')
+      AND (checkout_id=${lookupId || null} OR subscription_id=${linkedSubscription || null}
+      OR (id=${externalReference || null} AND (${!checkoutEvent} OR checkout_id IS NULL OR checkout_id=${lookupId || null})))
+      FOR UPDATE`)
     ).rows;
     if (!row) return;
     const stored = await tx.execute(
@@ -258,7 +448,12 @@ async function syncWebhook(input) {
         status=CASE WHEN ${status}='active' AND status IN ('creating','pending','expired') THEN 'active'
           WHEN status IN ('creating','pending') AND (${event}<>'CHECKOUT_CREATED' OR status='creating') THEN ${status}
           ELSE status END WHERE id=${row.id}`);
-    } else if (event.startsWith('SUBSCRIPTION_')) {
+    } else if (event === 'SUBSCRIPTION_CREATED') {
+      if (row.flow === 'transparent' && subscriptionId.test(linkedSubscription || ''))
+        await tx.execute(sql`UPDATE jarne_monthly_checkouts
+          SET subscription_id=COALESCE(subscription_id,${linkedSubscription}),
+            status=CASE WHEN status='creating' THEN 'pending' ELSE status END WHERE id=${row.id}`);
+    } else if (subscriptionEvents.has(event)) {
       await tx.execute(
         sql`UPDATE jarne_monthly_checkouts SET status='cancelled' WHERE id=${row.id}`,
       );
@@ -267,12 +462,16 @@ async function syncWebhook(input) {
       Number.isFinite(payment.value) &&
       /^\d{4}-\d{2}-\d{2}$/.test(payment.dueDate || '')
     ) {
-      const status = event === 'PAYMENT_DELETED' ? 'DELETED' : payment.status || 'PENDING';
-      const time = input.dateCreated
-        ? new Date(`${input.dateCreated.replace(' ', 'T')}-03:00`)
-        : new Date();
+      const status =
+        { PAYMENT_DELETED: 'DELETED', PAYMENT_CREDIT_CARD_CAPTURE_REFUSED: 'REFUSED' }[event] ||
+        payment.status ||
+        'PENDING';
+      const time =
+        typeof input.dateCreated === 'string'
+          ? new Date(`${input.dateCreated.replace(' ', 'T')}-03:00`)
+          : new Date();
       const updatedAt = Number.isNaN(time.valueOf()) ? new Date() : time;
-      await tx.execute(sql`UPDATE jarne_monthly_checkouts SET subscription_id=COALESCE(subscription_id,${subscriptionId || null}),
+      await tx.execute(sql`UPDATE jarne_monthly_checkouts SET subscription_id=COALESCE(subscription_id,${linkedSubscription || null}),
         status=CASE WHEN status IN ('creating','pending','expired') AND ${status} IN ('CONFIRMED','RECEIVED') THEN 'active' ELSE status END WHERE id=${row.id}`);
       await tx.execute(sql`INSERT INTO jarne_monthly_payments(id,checkout_ref,amount_cents,due_date,status,updated_at)
         VALUES(${`${mode()}:${payment.id}`},${row.id},${Math.round(payment.value * 100)},${payment.dueDate},${status},${updatedAt.toISOString()})
@@ -282,26 +481,32 @@ async function syncWebhook(input) {
   });
 }
 
-async function linkCheckoutPayments(input) {
-  const id = input.checkout?.id;
-  if (input.event !== 'CHECKOUT_PAID' || typeof id !== 'string') return;
+async function linkFirstPayments(input) {
+  const hosted = input.event === 'CHECKOUT_PAID' && typeof input.checkout?.id === 'string';
+  const transparent =
+    input.event === 'SUBSCRIPTION_CREATED' && subscriptionId.test(input.subscription?.id || '');
+  if (!hosted && !transparent) return;
+  const id = hosted ? input.checkout.id : input.subscription.id;
   const known = await withWorkspace('', async (tx) => {
     await tx.execute(sql`SELECT set_config('app.asaas_webhook','on',true)`);
     const result = await tx.execute(
-      sql`SELECT 1 FROM jarne_monthly_checkouts WHERE environment=${mode()} AND checkout_id=${id}`,
+      sql`SELECT 1 FROM jarne_monthly_checkouts WHERE environment=${mode()}
+        AND ${hosted ? sql`checkout_id=${id}` : sql`flow='transparent' AND subscription_id=${id}`}`,
     );
     return result.rows.length > 0;
   });
   if (!known) return;
   const { data } = await asaas(
-    `/payments?${new URLSearchParams({ checkoutSession: id, limit: '20' })}`,
+    hosted
+      ? `/payments?${new URLSearchParams({ checkoutSession: id, limit: '20' })}`
+      : `/subscriptions/${encodeURIComponent(id)}/payments`,
   );
   for (const payment of data || []) {
     await syncWebhook({
       id: `${input.id}:payment:${payment.id}`,
       event: 'PAYMENT_UPDATED',
       dateCreated: input.dateCreated,
-      payment: { ...payment, checkoutSession: id },
+      payment: hosted ? { ...payment, checkoutSession: id } : { ...payment, subscription: id },
     });
   }
 }
@@ -320,7 +525,7 @@ export function monthlyBillingWebhook(app) {
       400,
     );
     await syncWebhook(input);
-    await linkCheckoutPayments(input);
+    await linkFirstPayments(input);
     return c.json({ received: true });
   });
 }
@@ -344,7 +549,15 @@ export function monthlyBillingRoutes(app) {
             ).rows
           : [];
         const pricing = await prices(tx);
-        return { ...availability, personType, amount: pricing[personType], checkout, payments };
+        const canSubscribe = company.payload.active !== false && (await hasBillingOwner(tx, actor));
+        return {
+          ...availability,
+          personType,
+          amount: pricing[personType],
+          checkout,
+          payments,
+          canSubscribe,
+        };
       }),
     );
   });
@@ -365,5 +578,24 @@ export function monthlyBillingRoutes(app) {
   app.post('/api/billing/monthly/checkout', async (c) => {
     const { amount } = validate(z.object({ amount: limit.unwrap() }).strict(), c.req.validData);
     return c.json(await startCheckout(c.get('authUser'), amount));
+  });
+  app.post('/api/billing/monthly/subscribe', async (c) => {
+    const parsed = cardSubscriptionSchema.safeParse(c.req.validData);
+    requireCondition(
+      parsed.success,
+      'Confira os dados do cartão, do titular e o valor da mensalidade.',
+      422,
+    );
+    const remoteIp = process.env.VERCEL
+      ? c.req.header('x-vercel-forwarded-for')?.split(',')[0].trim()
+      : mode() === 'sandbox'
+        ? '127.0.0.1'
+        : '';
+    requireCondition(
+      isIP(remoteIp || ''),
+      'Não foi possível confirmar a origem do pagamento.',
+      503,
+    );
+    return c.json(await startCardSubscription(c.get('authUser'), parsed.data, remoteIp));
   });
 }

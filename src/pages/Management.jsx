@@ -1195,9 +1195,13 @@ export function Companies() {
     setParams({});
   };
   const companies = [
-    { ...data.company, plan: data.subscription.plan, active: data.subscription.active },
+    mode === 'neon'
+      ? data.company
+      : { ...data.company, plan: data.subscription.plan, active: data.subscription.active },
     ...(data.otherCompanies || []),
   ];
+  const pendingBilling = new Set(data.pendingBillingCompanies || []);
+  const inactiveLabel = mode === 'neon' ? 'Inativo' : 'Cancelado';
   const filtered = companies
     .filter((c) => c.id)
     .filter((c) => `${c.name} ${c.cnpj}`.toLowerCase().includes(query.toLowerCase()));
@@ -1254,7 +1258,10 @@ export function Companies() {
                   </td>
                   <td>{mode === 'neon' ? c.city : money(subscriptionPlan.price)}</td>
                   <td>
-                    <Status>{c.active ? 'Ativo' : 'Cancelado'}</Status>
+                    <div className="company-status">
+                      <Status>{(c.active ?? mode === 'neon') ? 'Ativo' : inactiveLabel}</Status>
+                      {pendingBilling.has(c.id) && <Status>Mensalidade pendente</Status>}
+                    </div>
                   </td>
                   <td>
                     <button className="btn btn-secondary btn-small" onClick={() => setEdit(c)}>
@@ -1334,10 +1341,10 @@ export function Companies() {
             <div className="modal-body">
               <CompanyFields company={edit} admin />
               <label>
-                Status da assinatura
+                {mode === 'neon' ? 'Status do cadastro' : 'Status da assinatura'}
                 <select name="active" defaultValue={String(edit.active ?? true)}>
                   <option value="true">Ativo</option>
-                  <option value="false">Cancelado</option>
+                  <option value="false">{inactiveLabel}</option>
                 </select>
               </label>
               <p className="muted">

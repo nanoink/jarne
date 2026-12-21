@@ -57,6 +57,13 @@
       "when": 1797256800000,
       "tag": "0007_transparent_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797818400000,
+      "tag": "0008_default_monthly_prices",
+      "breakpoints": true
     }
   ]
 }

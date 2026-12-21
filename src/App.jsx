@@ -544,6 +544,20 @@ function Shell() {
             Acompanhe solicitações, converse com a equipe e compartilhe documentos com sua empresa.
           </div>
         )}
+        {mode === 'neon' &&
+          role === 'cliente' &&
+          capabilities?.monthlyPaymentPending &&
+          location.pathname !== '/mensalidade' && (
+            <div className="monthly-payment-reminder">
+              <p>
+                <strong>Mensalidade pendente.</strong> Acesse o pagamento para regularizar a
+                assinatura.
+              </p>
+              <Link className="text-link" to="/mensalidade">
+                Ir para o pagamento <Icon name="ArrowRight" size={15} />
+              </Link>
+            </div>
+          )}
         {mode === 'neon' && ['error', 'conflict'].includes(saveStatus) && (
           <div className="storage-warning" role="alert">
             {saveError}{' '}
@@ -811,7 +825,7 @@ export default function App() {
         <Route path="/convite/:token" element={<Invitation />} />
         <Route
           path="/login"
-          element={role ? <Navigate to="/" replace /> : mode === 'neon' ? <LiveLogin /> : <Login />}
+          element={mode === 'neon' ? <LiveLogin /> : role ? <Navigate to="/" replace /> : <Login />}
         />
         <Route
           path="/auth/reset-password"
