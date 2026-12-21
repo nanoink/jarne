@@ -9,9 +9,10 @@ import { AppError, requireCondition } from './errors.js';
 import { validTaxId } from '../src/registration.js';
 
 const mode = () => process.env.ASAAS_ENVIRONMENT || 'sandbox';
-const configured = () =>
+const webhookConfigured = () =>
   ['sandbox', 'production'].includes(mode()) &&
-  Boolean(process.env.ASAAS_API_KEY && process.env.ASAAS_WEBHOOK_TOKEN?.length >= 32);
+  (process.env.ASAAS_WEBHOOK_TOKEN?.length ?? 0) >= 32;
+const configured = () => webhookConfigured() && Boolean(process.env.ASAAS_API_KEY);
 const limit = z.number().int().min(500).max(100000000).nullable();
 const pricesSchema = z.object({ PF: limit, PJ: limit }).strict();
 const cardSubscriptionSchema = z
@@ -405,7 +406,7 @@ async function startCardSubscription(user, data, remoteIp) {
 function validWebhookToken(token) {
   const secret = process.env.ASAAS_WEBHOOK_TOKEN;
   return (
-    configured() &&
+    webhookConfigured() &&
     typeof token === 'string' &&
     Buffer.byteLength(token) === Buffer.byteLength(secret) &&
     timingSafeEqual(Buffer.from(token), Buffer.from(secret))
