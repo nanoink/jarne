@@ -6087,6 +6087,12 @@ th {
   gap: 16px;
   margin: 24px 0;
 }
+.invitation-session {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 24px;
+  overflow-wrap: anywhere;
+}
 .live-workspace-note {
   padding: 10px 32px;
   font-size: 12px;

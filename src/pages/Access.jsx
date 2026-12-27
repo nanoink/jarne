@@ -272,14 +272,33 @@ export default function Access() {
   );
 }
 export function Invitation() {
-  const { token } = useParams(),
-    navigate = useNavigate();
-  const { mode, switchMode, user, login, acceptInvitation, logout } = useStore();
+  const { token } = useParams();
+  return <InvitationForm key={token} token={token} />;
+}
+
+function InvitationForm({ token }) {
+  const navigate = useNavigate();
+  const { mode, switchMode, user, role, data, login, acceptInvitation, logout } = useStore();
   const [invite, setInvite] = useState(null),
     [error, setError] = useState(''),
     [signup, setSignup] = useState(true),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [signedInEmail, setSignedInEmail] = useState(''),
+    [accountRejected, setAccountRejected] = useState(false);
+  const connectedEmail = user?.email || signedInEmail;
   const needsRegistration = invite?.role === 'cliente' && !invite.organization_name;
+  const wrongEmail =
+    connectedEmail && invite?.email && connectedEmail.toLowerCase() !== invite.email.toLowerCase();
+  const incompatibleProfile =
+    user &&
+    invite &&
+    ((role !== 'cliente' && role !== invite.role) ||
+      (role === 'cliente' &&
+        needsRegistration &&
+        (data?.company?.personType || data?.company?.cnpj)));
+  const accountConflict = incompatibleProfile || accountRejected;
+  const requiresNewInvite = accountConflict && invite?.email && !wrongEmail;
+
   useEffect(() => {
     if (mode !== 'neon') {
       switchMode('neon');
@@ -289,6 +308,23 @@ export function Invitation() {
       .then(setInvite)
       .catch((e) => setError(e.message));
   }, [token, mode]);
+
+  async function switchAccount() {
+    setBusy(true);
+    setError('');
+    try {
+      if (await logout()) {
+        setSignedInEmail('');
+        setAccountRejected(false);
+        setSignup(true);
+      } else {
+        setError('Não foi possível sair da conta atual. Tente novamente.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
@@ -296,19 +332,17 @@ export function Invitation() {
     try {
       const f = new FormData(e.currentTarget);
       const registration = needsRegistration ? registrationFromForm(f) : undefined;
-      if (!user) {
+      if (!connectedEmail) {
+        const email = (invite.email || f.get('email')).trim();
         const name = registration?.contact || registration?.name || f.get('name');
-        await login(
-          invite.email || f.get('email'),
-          f.get('password'),
-          signup ? name : undefined,
-          false,
-        );
+        await login(email, f.get('password'), signup ? name : undefined, false);
+        setSignedInEmail(email);
       }
       await acceptInvitation(token, registration);
       navigate(needsRegistration ? '/mensalidade?cadastro=1' : '/', { replace: true });
     } catch (e) {
-      setError(e.message);
+      if (e.code === 'INVITATION_ACCOUNT_CONFLICT') setAccountRejected(true);
+      else setError(e.message);
     } finally {
       setBusy(false);
     }
@@ -329,17 +363,41 @@ export function Invitation() {
               Perfil <strong>{roleLabel[invite.role]}</strong>
               {invite.organization_name ? ` · ${invite.organization_name}` : ''}.
             </p>
-            {user && invite.email && user.email.toLowerCase() !== invite.email.toLowerCase() ? (
-              <>
-                <p>Saia da conta atual para acessar com o e-mail convidado.</p>
-                <button className="btn btn-secondary" onClick={logout}>
-                  Sair da conta atual
-                </button>
-              </>
-            ) : (
+            {connectedEmail && (
+              <div className="invitation-session">
+                <p>
+                  Conta conectada <strong>{connectedEmail}</strong>
+                </p>
+                {wrongEmail ? (
+                  <p role="alert">
+                    Este convite é para <strong>{invite.email}</strong>. Entre com esse e-mail para
+                    continuar.
+                  </p>
+                ) : (
+                  accountConflict && (
+                    <p role="alert">
+                      {requiresNewInvite
+                        ? 'Este convite está vinculado ao e-mail da conta atual. Peça um novo convite para outro e-mail.'
+                        : 'A conta conectada já tem um perfil ou empresa vinculada. Use outra conta para aceitar este convite.'}
+                    </p>
+                  )
+                )}
+                {!requiresNewInvite && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busy}
+                    onClick={switchAccount}
+                  >
+                    Sair e usar outra conta
+                  </button>
+                )}
+              </div>
+            )}
+            {!(wrongEmail || accountConflict) && (
               <form onSubmit={submit}>
                 {needsRegistration && <RegistrationFields />}
-                {!user && (
+                {!connectedEmail && (
                   <>
                     {signup && !needsRegistration && (
                       <label>
@@ -381,13 +439,13 @@ export function Invitation() {
                 <button disabled={busy} className="btn btn-primary btn-full">
                   {busy
                     ? 'Aguarde…'
-                    : user
+                    : connectedEmail
                       ? 'Aceitar convite'
                       : signup
                         ? 'Criar conta e aceitar'
                         : 'Entrar e aceitar'}
                 </button>
-                {!user && (
+                {!connectedEmail && (
                   <button
                     type="button"
                     className="text-link"

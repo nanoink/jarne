@@ -157,6 +157,7 @@ app.onError((error, c) => {
       {
         error:
           'Esta conta já possui dados ou outro perfil. A administração precisa revisar o vínculo antes de aceitar este convite.',
+        code: 'INVITATION_ACCOUNT_CONFLICT',
       },
       422,
     );

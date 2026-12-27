@@ -14,6 +14,7 @@ export async function api(path, method = 'GET', body) {
   if (!response.ok)
     throw Object.assign(new Error(result.error || 'Não foi possível salvar.'), {
       status: response.status,
+      code: result.code,
     });
   return result;
 }

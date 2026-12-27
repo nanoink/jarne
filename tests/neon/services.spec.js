@@ -270,7 +270,49 @@ test('Neon Auth + Postgres + R2: multiempresa, convites, atendimento, arquivos e
   const invitedPage = await invited.newPage();
   const companyInvite = await companyInviteResponse.json();
   expect(new URL(companyInvite.url).origin).toBe(origin);
+  await invitedPage.goto(`${origin}/login`);
+  await invitedPage.getByLabel('E-mail', { exact: true }).fill(emails[2]);
+  await invitedPage.getByLabel('Senha', { exact: true }).fill(password);
+  await invitedPage.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+  await expect(
+    invitedPage.getByRole('link', { name: 'Acessos e convites', exact: true }),
+  ).toBeVisible();
+  const boundInviteResponse = await admin.request.post(`${origin}/api/admin/invitations`, {
+    headers: { origin },
+    data: { role: 'cliente', email: emails[2] },
+  });
+  expect(boundInviteResponse.status()).toBe(201);
+  await invitedPage.goto((await boundInviteResponse.json()).url);
+  await expect(invitedPage.getByRole('alert')).toContainText('Peça um novo convite');
   await invitedPage.goto(companyInvite.url);
+  await expect(invitedPage.getByText(emails[2], { exact: true })).toBeVisible();
+  await expect(invitedPage.getByLabel('Razão social', { exact: true })).toHaveCount(0);
+  await expect(
+    invitedPage.getByRole('button', { name: 'Aceitar convite', exact: true }),
+  ).toHaveCount(0);
+  const switchAccount = invitedPage.getByRole('button', {
+    name: 'Sair e usar outra conta',
+    exact: true,
+  });
+  await switchAccount.click();
+  await invitedPage.getByRole('button', { name: 'Já tenho uma conta', exact: true }).click();
+  await fillRegistration(invitedPage, 'PJ');
+  await invitedPage.getByLabel('E-mail', { exact: true }).fill(emails[2]);
+  await invitedPage.getByLabel('Senha', { exact: true }).fill(password);
+  const acceptResponse = invitedPage.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /\/api\/invitations\/.+\/accept$/.test(response.url()),
+  );
+  await invitedPage.getByRole('button', { name: 'Entrar e aceitar', exact: true }).click();
+  const adminAttempt = await acceptResponse;
+  const blockedInvite = await adminAttempt.json();
+  expect(adminAttempt.status(), blockedInvite.error).toBe(422);
+  expect(blockedInvite.code).toBe('INVITATION_ACCOUNT_CONFLICT');
+  expect((await workspace(invited)).role).toBe('admin');
+  await expect(invitedPage.getByRole('alert')).toContainText('Use outra conta');
+  await switchAccount.click();
+  await expect(invitedPage.getByRole('button', { name: 'Criar conta e aceitar' })).toBeVisible();
   await fillRegistration(invitedPage, 'PJ');
   await invitedPage.getByLabel('E-mail', { exact: true }).fill(emails[5]);
   await invitedPage.getByLabel('Crie sua senha', { exact: true }).fill(password);
